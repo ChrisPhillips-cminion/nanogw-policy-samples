@@ -1,0 +1,21 @@
+kind: Switch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-invoke-urltype-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - condition: "$queryParameter('request','urlType') = 'variables'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-set-path-var:1.0.0
+        - $ref: nanogw-policy-samples:nano-invoke-urltype-variables:1.0.0
+    - condition: "$queryParameter('request','urlType') = 'jsonata'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-urltype-jsonata:1.0.0
+  otherwise:
+    - $ref: nanogw-policy-samples:nano-invoke-plain:1.0.0

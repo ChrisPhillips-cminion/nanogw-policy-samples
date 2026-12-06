@@ -1,0 +1,17 @@
+kind: Redact
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-shape-redact-envelope
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  message:
+    messageName: request
+    headers:
+      - Authorization
+    queryParameters:
+      - token

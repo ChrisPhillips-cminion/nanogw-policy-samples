@@ -1,0 +1,16 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-jsonata-no-match
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  valueType: jsonata
+  messageBody:
+    messageName: response
+    value: |
+      $body('request').customer.id

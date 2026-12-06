@@ -1,0 +1,8 @@
+# macOS
+.DS_Store
+
+# build artifacts (published as GitHub release assets, not committed)
+*.zip
+
+# node / playwright
+node_modules/

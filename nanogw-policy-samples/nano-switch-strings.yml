@@ -1,0 +1,23 @@
+kind: Switch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch-strings
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - condition: "$contains($queryParameter('request','value'), 'urgent')"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-escalated:1.0.0
+    - condition: "$length($queryParameter('request','value')) > 20"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-too-long:1.0.0
+    - condition: "($length($queryParameter('request','value')) > 0) and ($uppercase($queryParameter('request','value')) = $queryParameter('request','value'))"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-upper-case:1.0.0
+  otherwise:
+    - $ref: nanogw-policy-samples:nano-switch-set-default-string:1.0.0

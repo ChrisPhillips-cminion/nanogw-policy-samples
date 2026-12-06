@@ -1,0 +1,42 @@
+kind: OperationSwitch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-resilience-operation-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - conditions:
+        - verbPath:
+            path: /lb/round-robin
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-resilience-lb-round-robin:1.0.0
+    - conditions:
+        - verbPath:
+            path: /lb/weighted
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-resilience-lb-weighted:1.0.0
+    - conditions:
+        - verbPath:
+            path: /circuit/breaker
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-resilience-circuit-breaker:1.0.0
+    - conditions:
+        - verbPath:
+            path: /retry/flaky
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-resilience-retry-flaky:1.0.0
+    - conditions:
+        - verbPath:
+            path: /retry/exhausted
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-resilience-retry-exhausted:1.0.0

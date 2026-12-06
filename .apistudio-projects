@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "nanogw-policy-samples": {
+      "id": "cqrlph6r",
+      "description": "DataPower Nano Gateway policy samples: 11 working sample APIs covering invoke, operation-switch, control flow (if/throw/return/try), switch, JSONata, LuaScript, message shaping, rate limiting, resilience (retry/circuit breaker/load balancing), traffic control (cache/rate limit/SQLi filter) and authorization patterns.",
+      "tags": [
+        "DataPower Nano Gateway",
+        "nanogw",
+        "policy-samples"
+      ],
+      "lastUpdated": 1796375733371
+    }
+  }
+}

@@ -1,0 +1,470 @@
+openapi: 3.0.3
+info:
+  title: Nano Gateway Switch Policy Samples
+  version: 1.0.0
+  description: |
+    # DataPower Nano Gateway `switch` policy - worked examples
+
+    This API demonstrates the **switch** policy of the DataPower Nano
+    Gateway. The switch policy evaluates a list of cases; each case has a
+    JSONata `condition` and an `execute` list of policies, and the first
+    case whose condition evaluates to true runs. An optional `otherwise`
+    list runs when no condition matches.
+
+    Each operation exercises a different style of condition (query
+    parameters, request headers, path parameters, numeric and string
+    JSONata functions) plus first-match-wins semantics and switch nesting:
+
+    | Operation | Condition style exercised |
+    |---|---|
+    | `GET /basic?case=...` | Equality on a query parameter; three cases + `otherwise` |
+    | `GET /first-match?value=...` | Overlapping conditions - proves first-match-wins |
+    | `GET /numeric?value=...` | `$number()` cast plus `>` and `>=` comparison operators |
+    | `GET /strings?value=...` | `$contains()`, `$length()`, `$uppercase()`, `and`/`$not` |
+    | `GET /headers` | `$header()` and `$exists()` on a request header |
+    | `GET /resource/{id}` | `$pathParameter()` |
+    | `GET /nested?primary=...&secondary=...` | A switch case that executes another switch |
+
+    ## How the responses are produced
+
+    Every case executes a `set` policy that writes a small JSON document to
+    the `response` message, so the response body always states which case
+    matched and which condition was used. This makes the routing decisions
+    directly visible when testing, for example:
+
+    ```json
+    {"matched":"alpha","via":"switch case 1 of 3","condition":"case = alpha"}
+    ```
+
+    ## What was created to make this API work
+
+    * The **Nano Gateway Service** (`ngw-gateway-service`) had to be attached
+      to the target catalog (sandbox) before anything could be published -
+      the catalog originally had no gateway attached.
+    * Calling the published API requires a **client id + client secret**
+      (see security schemes below), so a consumer org, an application and a
+      subscription to this product are needed. The assembly enforces this
+      with `ExtractIdentity` -> `Authenticate` -> `Authorize` (subscription)
+      policies, mirroring the official DataPower Nano Gateway samples.
+
+    ## Example case from this API
+
+    ```yaml
+    kind: Switch
+    spec:
+      cases:
+        - condition: "$queryParameter('request','case') = 'alpha'"
+          execute:
+            - $ref: ...:nano-switch-set-case-alpha:1.0.0
+        - condition: "$queryParameter('request','case') = 'beta'"
+          execute:
+            - $ref: ...:nano-switch-set-case-beta:1.0.0
+      otherwise:
+        - $ref: ...:nano-switch-set-case-default:1.0.0
+    ```
+
+    Note the JSONata condition syntax: `$queryParameter('request','case')`
+    reads the `case` query parameter from the inbound request message. All
+    conditions in this API are JSONata expressions; the DataPower Nano
+    Gateway supports a rich JSONata function set (`$contains`, `$length`,
+    `$number`, `$uppercase`, `$exists`, `$header`, `$pathParameter`, ...).
+
+    ## Calling the published API
+
+    Once the product is published to a catalog, the URL is:
+
+    ```
+    https://<product>-<catalog>-<org>.nanogw.<ingress-domain>/<product-version>/nano-switch/<operation>
+    ```
+
+    for example (sandbox catalog in the sample-org organization):
+
+    ```
+    https://nano-switch-product-sandbox-sample-org.nanogw.apic12.apps.ocp.example.com/1.0.0/nano-switch/basic?case=alpha
+    ```
+
+    Pass the `X-IBM-Client-Id` and `X-IBM-Client-Secret` headers of a
+    subscribed application with every call.
+
+  contact:
+    name: Nano Gateway policy samples
+  x-ibm-name: nano-switch
+servers:
+  - url: /nano-switch
+    description: Base path of the switch policy sample API
+paths:
+  /basic:
+    get:
+      operationId: switchBasic
+      tags: [switch]
+      summary: Three cases and an otherwise branch, selected by a query parameter
+      description: |
+        The canonical switch policy: three cases with equality conditions on
+        the `case` query parameter, and an `otherwise` branch for anything
+        else (including a missing parameter). Try `case=alpha`,
+        `case=beta`, `case=gamma` and any other value (or no value) to see
+        the `otherwise` response.
+        ```yaml
+        kind: Switch
+        spec:
+          cases:
+            - condition: "$queryParameter('request','case') = 'alpha'"
+              execute: [ { $ref: '...:nano-switch-set-case-alpha:1.0.0' } ]
+            - condition: "$queryParameter('request','case') = 'beta'"
+              execute: [ { $ref: '...:nano-switch-set-case-beta:1.0.0' } ]
+            - condition: "$queryParameter('request','case') = 'gamma'"
+              execute: [ { $ref: '...:nano-switch-set-case-gamma:1.0.0' } ]
+          otherwise:
+            - $ref: 'nanogw-policy-samples:nano-switch-set-case-default:1.0.0'
+        ```
+
+        `otherwise` is not optional in practice: without it a request that matches no
+        case runs no case at all, which is a 200 with whatever body the assembly had so
+        far.
+
+      parameters:
+        - name: case
+          in: query
+          required: false
+          description: |
+            Selects the switch case to execute. Any value other than
+            `alpha`, `beta` or `gamma` (including omitting the parameter)
+            runs the `otherwise` branch.
+          schema:
+            type: string
+            enum: [alpha, beta, gamma]
+          example: alpha
+      responses:
+        '200':
+          description: |
+            A JSON document identifying the matched case. The `matched`
+            field names the branch that ran.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwitchResult'
+              examples:
+                alpha:
+                  value:
+                    matched: alpha
+                    via: switch case 1 of 3
+                    condition: case = alpha
+                otherwise:
+                  value:
+                    matched: none
+                    via: switch otherwise (no case condition was true)
+  /first-match:
+    get:
+      operationId: switchFirstMatch
+      tags: [switch]
+      summary: Overlapping conditions prove that the first matching case wins
+      description: |
+        The two case conditions overlap: case 1 matches `value = 'apple' or
+        value = 'banana'`, case 2 matches `value = 'apple'`. For
+        `value=apple` **case 1 runs**, because the switch policy evaluates
+        cases top to bottom and executes only the first match. Case 2 is
+        effectively unreachable for `apple` and its response can never be
+        observed with this input - try `value=apple` and compare with
+        `value=banana` (case 1 again) and `value=cherry` (otherwise).
+
+        ```yaml
+        kind: Switch
+        spec:
+          cases:
+            # both conditions are true for value=apple; the first one wins
+            - condition: "($queryParameter('request','value') = 'apple') or ($queryParameter('request','value') = 'banana')"
+              execute: [ { $ref: '...:nano-switch-set-fruit-basket:1.0.0' } ]
+            - condition: "$queryParameter('request','value') = 'apple'"   # unreachable
+              execute: [ { $ref: '...:nano-switch-set-unreachable-apple:1.0.0' } ]
+          otherwise:
+            - $ref: 'nanogw-policy-samples:nano-switch-set-no-match:1.0.0'
+        ```
+
+      parameters:
+        - name: value
+          in: query
+          required: true
+          description: Value to route through the overlapping switch conditions.
+          schema:
+            type: string
+          example: apple
+      responses:
+        '200':
+          description: |
+            The branch that ran. `apple` and `banana` both land in case 1
+            (fruit-basket); any other value runs `otherwise`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwitchResult'
+              examples:
+                apple:
+                  value:
+                    matched: fruit-basket
+                    via: case 1 of 2
+                    condition: value = apple or value = banana (first match wins)
+  /numeric:
+    get:
+      operationId: switchNumeric
+      tags: [switch]
+      summary: Numeric comparison with $number() and comparison operators
+      description: |
+        Query parameters are strings, so numeric conditions first cast them
+        with the JSONata `$number()` function and then apply the comparison
+        operators `>` and `>=`:
+
+        ```yaml
+        - condition: "$number($queryParameter('request','value')) > 100"
+          execute: [ ... greater-than-100 ... ]
+        - condition: "$number($queryParameter('request','value')) >= 50"
+          execute: [ ... 50-to-100 ... ]
+        otherwise:
+          [ ... less-than-50 ... ]
+        ```
+
+        Try `value=150` (case 1), `value=75` (case 2) and `value=10`
+        (otherwise).
+
+      parameters:
+        - name: value
+          in: query
+          required: true
+          description: A number as a string; the cases compare it against 50 and 100.
+          schema:
+            type: string
+            pattern: '^-?[0-9]+(\.[0-9]+)?$'
+          example: '150'
+      responses:
+        '200':
+          description: The matched numeric range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwitchResult'
+  /strings:
+    get:
+      operationId: switchStrings
+      tags: [switch]
+      summary: String functions in conditions - $contains, $length, $uppercase
+      description: |
+        Cases using JSONata string functions, again evaluated against a
+        query parameter:
+
+        1. `$contains($queryParameter('request','value'), 'urgent')` - a
+           substring test; try `value=this is urgent`.
+        2. `$length($queryParameter('request','value')) > 20` - a length
+           test; try `value=a very long string that exceeds twenty characters`.
+        3. `($length(...) > 0) and ($uppercase(...) = ...)` - an all-uppercase
+           test combining `and` with `$length` and `$uppercase`; try
+           `value=SCREAMING`.
+        4. `otherwise` catches everything else.
+
+        The cases are deliberately ordered so that the earlier, more
+        specific conditions win - an urgent, long, uppercase string is
+        reported as `escalated`, not `upper-case`.
+
+        ```yaml
+        kind: Switch
+        spec:
+          cases:
+            - condition: "$contains($queryParameter('request','value'), 'urgent')"
+              execute: [ { $ref: '...:nano-switch-set-escalated:1.0.0' } ]
+            - condition: "$length($queryParameter('request','value')) > 20"
+              execute: [ { $ref: '...:nano-switch-set-too-long:1.0.0' } ]
+            - condition: "($length($queryParameter('request','value')) > 0) and ($uppercase($queryParameter('request','value')) = $queryParameter('request','value'))"
+              execute: [ { $ref: '...:nano-switch-set-upper-case:1.0.0' } ]
+          otherwise:
+            - $ref: 'nanogw-policy-samples:nano-switch-set-default-string:1.0.0'
+        ```
+
+        `$contains`, `$length`, `$uppercase` and `and` are the whole vocabulary here -
+        no ternary, no regex (`breakthrough/10`); the case *order* is the precedence.
+
+      parameters:
+        - name: value
+          in: query
+          required: true
+          description: The string the conditions are evaluated against.
+          schema:
+            type: string
+          example: this is urgent
+      responses:
+        '200':
+          description: The matched string classification.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwitchResult'
+  /headers:
+    get:
+      operationId: switchHeaders
+      tags: [switch]
+      summary: Conditions on a request header with $header and $exists
+      description: |
+        Switch conditions can inspect request headers with the JSONata
+        `$header('request','x-priority')` function:
+
+        1. `x-priority: high` matches case 1.
+        2. any **other** `x-priority` value matches case 2, which uses
+           `$exists($header('request','x-priority'))`.
+        3. no `x-priority` header at all falls through to `otherwise`.
+
+        Try with `-H 'x-priority: high'`, `-H 'x-priority: low'` and with no
+        header.
+
+        ```yaml
+        kind: Switch
+        spec:
+          cases:
+            - condition: "$header('request','x-priority') = 'high'"
+              execute: [ { $ref: '...:nano-switch-set-priority-high:1.0.0' } ]
+            - condition: "$exists($header('request','x-priority'))"
+              execute: [ { $ref: '...:nano-switch-set-priority-low:1.0.0' } ]
+          otherwise:
+            - $ref: 'nanogw-policy-samples:nano-switch-set-no-priority:1.0.0'
+        ```
+
+        Header names are lower case in `$header` whatever the caller sent; `$exists` is
+        the only way to tell "absent" from "present but empty".
+
+      parameters:
+        - name: x-priority
+          in: header
+          required: false
+          description: |
+            A request header used by the switch conditions. Omit it to
+            exercise the `otherwise` branch.
+          schema:
+            type: string
+          example: high
+      responses:
+        '200':
+          description: The matched header classification.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwitchResult'
+  /resource/{id}:
+    get:
+      operationId: switchResource
+      tags: [switch]
+      summary: Path parameters in conditions with $pathParameter
+      description: |
+        The JSONata `$pathParameter('id')` function exposes templated path
+        segments from the OpenAPI path `/resource/{id}` to switch
+        conditions:
+
+        ```yaml
+        - condition: "$pathParameter('id') = 'gold'"
+          execute: [ ... gold tier ... ]
+        ```
+
+        Try `/resource/gold`, `/resource/silver` and any other id for the
+        `otherwise` branch.
+
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The resource id routed by the switch conditions.
+          schema:
+            type: string
+          example: gold
+      responses:
+        '200':
+          description: The matched resource tier.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwitchResult'
+  /nested:
+    get:
+      operationId: switchNested
+      tags: [switch]
+      summary: A switch case whose execute list contains another switch
+      description: |
+        The `execute` list of a case can reference **any** policy - including
+        another switch. This operation routes on `primary`; the `inner`
+        branch then routes on `secondary` with a nested switch policy:
+
+        ```yaml
+        kind: Switch            # outer switch
+        spec:
+          cases:
+            - condition: "$queryParameter('request','primary') = 'inner'"
+              execute:
+                - $ref: ...:nano-switch-nested-inner:1.0.0   # another switch!
+            - condition: "$queryParameter('request','primary') = 'outer'"
+              execute:
+                - $ref: ...:nano-switch-set-outer-only:1.0.0
+          otherwise:
+            - $ref: ...:nano-switch-set-neither:1.0.0
+        ```
+
+        Try `primary=inner&secondary=x`, `primary=inner&secondary=y`,
+        `primary=outer` and `primary=zzz`.
+
+      parameters:
+        - name: primary
+          in: query
+          required: true
+          description: Routed by the outer switch (`inner` or `outer`; anything else is `otherwise`).
+          schema:
+            type: string
+            enum: [inner, outer]
+          example: inner
+        - name: secondary
+          in: query
+          required: true
+          description: Routed by the nested switch when `primary=inner` (`x` or anything else).
+          schema:
+            type: string
+          example: x
+      responses:
+        '200':
+          description: Identifies both the outer and the nested switch decisions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwitchResult'
+components:
+  schemas:
+    SwitchResult:
+      type: object
+      description: |
+        Small JSON document written by the `set` policy of the branch that
+        ran; it always states which case matched and the condition used.
+      properties:
+        matched:
+          type: string
+          description: Identifier of the case or branch that executed.
+          example: alpha
+        via:
+          type: string
+          description: Which switch construct produced the match (case number or otherwise).
+          example: switch case 1 of 3
+        condition:
+          type: string
+          description: The JSONata condition (in readable form) that matched.
+          example: case = alpha
+      required:
+        - matched
+        - via
+  securitySchemes:
+    clientID:
+      type: apiKey
+      in: header
+      name: X-IBM-Client-Id
+      description: Client id of a subscribed application (ExtractIdentity/Authenticate policies)
+    clientSecret:
+      type: apiKey
+      in: header
+      name: X-IBM-Client-Secret
+      x-key-type: client_secret
+      description: Client secret of a subscribed application (ExtractIdentity/Authenticate policies)
+security:
+  - clientID: []
+    clientSecret: []
+tags:
+  - name: switch
+    description: Operations demonstrating the DataPower Nano Gateway switch policy

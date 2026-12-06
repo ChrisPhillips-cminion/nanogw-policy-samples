@@ -1,0 +1,20 @@
+kind: Try
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-flow-try-recover
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  execute:
+    - $ref: nanogw-policy-samples:nano-flow-throw-unavailable:1.0.0
+  catch:
+    - errors:
+        - CustomError
+      execute:
+        - $ref: nanogw-policy-samples:nano-flow-set-recovered:1.0.0
+  finally:
+    - $ref: nanogw-policy-samples:nano-flow-set-finally-header:1.0.0

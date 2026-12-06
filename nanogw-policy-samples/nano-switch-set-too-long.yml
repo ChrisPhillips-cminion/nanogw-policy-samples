@@ -1,0 +1,14 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch-set-too-long
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  messageBody:
+    messageName: response
+    value: '{"matched":"too-long","condition":"$length(value) > 20 and not containing urgent"}'

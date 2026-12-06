@@ -1,0 +1,25 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-jsonata-pricing
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  valueType: jsonata
+  messageBody:
+    messageName: response
+    value: |
+      {
+        "requestedQty": $number($body('request').qty),
+        "effectiveQty": $max([$min([$number($body('request').qty), 100]), 1]),
+        "clamped": $max([$min([$number($body('request').qty), 100]), 1]) != $number($body('request').qty),
+        "segment": $uppercase($body('request').segment),
+        "gross": $max([$min([$number($body('request').qty), 100]), 1]) * $number($body('request').unitPrice),
+        "grossRounded": $floor($max([$min([$number($body('request').qty), 100]), 1])
+          * $number($body('request').unitPrice) * 100 + 0.5) / 100,
+        "floorExample": $floor(9.999)
+      }

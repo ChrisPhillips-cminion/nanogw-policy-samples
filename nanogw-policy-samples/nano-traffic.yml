@@ -1,0 +1,18 @@
+kind: API
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-traffic
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  type: REST
+  description: "Worked CORS/CountLimit/Cache/SQLInjectionFilter patterns for the DataPower Nano Gateway."
+spec:
+  api-spec:
+    $path: ./nano-traffic-spec.yml
+  policy-sequence:
+    - $ref: nanogw-policy-samples:nano-traffic-sequence:1.0.0
+  uriSchemes:
+    $ref: nanogw-policy-samples:nano-traffic-uri:1.0.0
+  cors:
+    $ref: nanogw-policy-samples:nano-traffic-cors:1.0.0

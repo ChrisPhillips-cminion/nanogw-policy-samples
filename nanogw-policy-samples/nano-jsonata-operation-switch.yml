@@ -1,0 +1,101 @@
+kind: OperationSwitch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-jsonata-operation-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - conditions:
+        - verbPath:
+            path: /correlation
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-correlation-fallback:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-switch-correlation:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-correlation:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-json:1.0.0
+    - conditions:
+        - verbPath:
+            path: /identity
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-identity:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-json:1.0.0
+    - conditions:
+        - verbPath:
+            path: /auth/bearer
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-bearer:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-json:1.0.0
+    - conditions:
+        - verbPath:
+            path: /facade/order
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-facade:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-json:1.0.0
+    - conditions:
+        - verbPath:
+            path: /rule/pricing
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-pricing:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-json:1.0.0
+    - conditions:
+        - verbPath:
+            path: /search
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-search:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-json:1.0.0
+    - conditions:
+        - verbPath:
+            path: /tenant/{tenant}/config
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-tenant:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-json:1.0.0
+    - conditions:
+        - verbPath:
+            path: /payload/decode
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-decode:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-json:1.0.0
+    - conditions:
+        - verbPath:
+            path: /state/pass
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-tenant:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-state:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-json:1.0.0
+    - conditions:
+        - verbPath:
+            path: /errors/policy
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-switch-guard:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-guard-pass:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-json:1.0.0
+    - conditions:
+        - verbPath:
+            path: /errors/no-match
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-no-match:1.0.0
+        - $ref: nanogw-policy-samples:nano-jsonata-set-json:1.0.0

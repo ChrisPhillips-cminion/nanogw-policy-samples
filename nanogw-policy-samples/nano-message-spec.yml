@@ -1,0 +1,476 @@
+openapi: 3.0.3
+info:
+  title: Nano Gateway message parsing and rewriting
+  version: 1.0.0
+  contact:
+    name: Nano Gateway policy samples
+  description: |
+    # Reading and rewriting the message on the Nano Gateway
+
+    Six patterns around the four policies that touch the message itself:
+    `Parse` (bytes to document, or to an opaque buffer), `Set` (method, URI,
+    literal body), `LuaScript` (the only reader of a binary body) and
+    `HandlebarsTemplate` (document to text).
+
+    The JSONata API in this project already covers `Set(messageBody, jsonata)`
+    and `Set(messageHeader)` in depth; this one covers the targets and the
+    default that those operations do not exercise.
+
+    ## What this runtime can parse
+
+    | `documentType` | Meaning | Available |
+    |---|---|---|
+    | `json` | parse as JSON | yes |
+    | `binary` | leave opaque; JSONata cannot see it, Lua gets a `Buffer` | yes |
+    | `detectByContentType` | choose by `Content-Type` | yes |
+    | `detectByPayload` | choose by sniffing the payload | yes |
+    | `xml` | parse XML | **no** - rejected by `apic lint` |
+
+    ## The literal default
+
+    `Set.value` is text unless `valueType: jsonata` is set **at spec level**.
+    `POST /set/literal` exists to make that visible: the captured response still
+    contains the unevaluated `$uppercase('x')`.
+
+    | Operation | Pattern |
+    |---|---|
+    | `POST /parse/json` | turn the request body into a document |
+    | `POST /parse/detect` | let the caller's header choose the parser |
+    | `POST /parse/binary` | read an opaque payload safely |
+    | `POST /set/method` | Set the method and URI of the request before the backend sees it |
+    | `POST /set/literal` | the value is text unless valueType says otherwise |
+    | `POST /handlebars/render` | build a non-JSON response from the parsed request |
+
+servers:
+  - url: /nano-message
+tags:
+  - name: message
+    description: Message parsing and rewriting
+paths:
+  /parse/json:
+    post:
+      operationId: messageParseJson
+      tags: [message]
+      summary: "Parse JSON: turn the request body into a document"
+      x-shot: 01-parse-json
+      description: |
+        `Parse` is the policy that turns bytes into a document. Without it every
+        JSONata expression sees the body as an opaque string, which is why the
+        first thing almost every assembly does is:
+        
+        ```yaml
+        kind: Parse
+        spec:
+          input: request
+          documentType:
+            json: {}
+        ```
+        
+        `input: request` names the message to parse; omit `output` and the
+        parsed document *replaces that message's body*, so `$body('request')`
+        is the document from then on. Add `output: parsed` and the original body
+        stays intact and the document is addressable as `$body('parsed')`.
+        
+        After a parse, JSONata sees real types: numbers add, arrays have
+        `$length`, missing members are `undefined` rather than "missing from a
+        string". The response here does exactly that - it upper-cases a string
+        and doubles a number, both of which need the parsed form:
+        
+        ```jsonata
+        { "orderId": $body('request').order.id,
+          "customer": $uppercase($body('request').order.customer),
+          "doubled": $body('request').order.total * 2 }
+        ```
+        
+        `documentType` also accepts `maxDepth`, `maxDocumentSize`,
+        `maxNameLength`, `maxValueLength`, `maxWidth` and `maxNumberLength`
+        limits, which is the only defence this runtime gives you against a
+        decompression-bomb-style document.
+
+        Policies in the assembled order:
+
+        * `nano-message-parse-json.yml`
+        * `nano-message-set-parse-json-response.yml`
+
+        Request body:
+
+        ```json
+        {
+          "order": {
+            "id": "ORD-1001",
+            "customer": "ada lovelace",
+            "total": 37.5,
+            "lines": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"order": {"id": "ORD-1001", "customer": "ada lovelace", "total": 37.5, "lines": [1, 2, 3]}}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /parse/detect:
+    post:
+      operationId: messageParseDetect
+      tags: [message]
+      summary: "Parse by content type: let the caller's header choose the parser"
+      x-shot: 02-parse-detect
+      description: |
+        `detectByContentType` picks the parser from the message's `Content-Type`
+        instead of forcing one:
+        
+        ```yaml
+        spec:
+          input: request
+          documentType:
+            detectByContentType: {}
+        ```
+        
+        The alternative, `detectByPayload: {}`, sniffs the first bytes of the
+        body instead and ignores the header. Both take the same limits as the
+        explicit form.
+        
+        Two things this runtime does **not** have, and the reason this API is
+        small:
+        
+        * there is **no XML parser**: `documentType: xml` is rejected by
+          `apic lint` (`oneOf` accepts only `json`, `binary`,
+          `detectByContentType`, `detectByPayload`). Anything XML-shaped has to
+          be handled as a string, in Lua (`breakthrough/13-offline-lua-vetting.md`);
+        * there is no way to parse *into a typed schema* - `Parse` produces a
+          generic document, and `Validate` (phase 2C) is what checks its shape.
+        
+        A request with an unrecognised content type is still routed: the body
+        stays a string and a downstream JSONata expression that expects an
+        object fails with a policy error, not a `415`.
+
+        Policies in the assembled order:
+
+        * `nano-message-parse-detect.yml`
+        * `nano-message-set-parse-detect-response.yml`
+
+        Request body:
+
+        ```json
+        {
+          "probe": "value",
+          "n": 7
+        }
+        ```
+
+        Request headers: `-H 'Content-Type: application/json'`
+
+      x-example-headers: {"Content-Type": "application/json"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"probe": "value", "n": 7}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /parse/binary:
+    post:
+      operationId: messageParseBinary
+      tags: [message]
+      summary: "Binary documents: read an opaque payload safely"
+      x-shot: 03-parse-binary
+      description: |
+        `documentType: binary` tells the runtime not to interpret the body at
+        all:
+        
+        ```yaml
+        spec:
+          input: request
+          documentType:
+            binary:
+              maxDocumentSize: 1048576
+        ```
+        
+        `maxDocumentSize` is the only limit this variant takes - `maxDepth` and
+        friends are meaningless for an opaque document.
+        
+        What arrives downstream is a surprise worth knowing before you design
+        around it: `$bodyType('request')` reports `Parsed_Binary`, but
+        **JSONata cannot read the payload at all**. `$body('request')` returns
+        nothing and anything that touches it fails with
+        `[T0410] Must be a string`, because the body is exposed as a buffer, not
+        as a string or a document. The only way in is Lua, where
+        `body:read()` hands you a `Buffer`:
+        
+        ```lua
+        local buf = context:get_message('request').body:read()
+        context:create_message('response').body:write({
+          bodyType = 'binary',
+          bytes = #buf,          -- byte length, not base64 length
+          text = buf:tostring(),  -- only safe when the payload is text
+        })
+        ```
+        
+        `#buf` is the real byte count and `buf:tostring()` copies the payload
+        into a Lua string - which is exactly what this operation does to make
+        the captured example readable. For a genuine binary format keep it as a
+        `Buffer` and use the integer readers (`buf:readu8(offset)` and friends,
+        see `lua/09-binary-buffer.lua`).
+
+        Policies in the assembled order:
+
+        * `nano-message-parse-binary.yml`
+        * `nano-message-read-binary.yml`
+
+        Request body:
+
+        ```json
+        {
+          "note": "binary documents arrive as a base64 string"
+        }
+        ```
+
+        Request headers: `-H 'Content-Type: application/octet-stream'`
+
+      x-example-headers: {"Content-Type": "application/octet-stream"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"note": "binary documents arrive as a base64 string"}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /set/method:
+    post:
+      operationId: messageSetMethod
+      tags: [message]
+      summary: "Set the method and URI of the request before the backend sees it"
+      x-shot: 04-set-method
+      description: |
+        `Set` is not only a body policy. `messageMethod` and `messageUri` rewrite
+        the request that the *rest of the assembly* sees - the change is visible
+        to `Invoke`, to the backend and to later policies, but the route was
+        already matched, so the caller's URL has not changed:
+        
+        ```yaml
+        kind: Set
+        spec:
+          messageMethod:
+            messageName: request
+            method: PUT
+        ```
+        
+        and a second `Set` for the URI - `spec` is a `oneOf`, so one policy can
+        only carry one of `messageBody`, `messageHeader`, `messageMethod`,
+        `messageUri`, `variable`:
+        
+        ```yaml
+        kind: Set
+        spec:
+          messageUri:
+            messageName: request
+            nameType: plain
+            path: /set/method
+            queryParams:
+              - name: rewritten
+                value: 'yes'
+        ```
+        
+        Each field is a fixed shape rather than a free expression
+        (`messageMethod` has `method`, `messageUri` has `path` + `queryParams`)
+        and takes `valueType` when you want the pieces to be JSONata. Set
+        `valueType: jsonata` and `method: $body('request').wantedVerb` would
+        forward a caller-chosen verb - which is exactly why the sample uses the
+        plain form here.
+        
+        Notice the URI form: `path` plus a list of `queryParams`, so query
+        parameters are **replaced as a set**, not string-patched - `nameType:
+        plain` for literal names and values, `jsonata` to compute them. The
+        captured response reads the rewritten parameter back with
+        `$queryParameter('request', 'rewritten')`.
+        
+        One wrinkle observed on 12.1.1: after a `Set(messageUri)`,
+        `$relativeUrl('request')` comes back **empty**, while `$httpMethod` and
+        `$queryParameter` still see the rewrite. Use `$relativeUrl` for logging
+        before the rewrite, or read the pieces (`path` + query parameters) after
+        it.
+        
+        What `Set` cannot carry: two targets. `spec` is a `oneOf` over
+        `messageBody`, `messageHeader`, `messageMethod`, `messageUri`,
+        `variable`, `distributedVariable` and `telemetry`, so a method rewrite
+        *and* a URI rewrite need two policies - which is why this operation has
+        two `Set` CRs in front of the response policy.
+        
+        What it cannot do at all: change the *host* (that is
+        `Invoke.target.url`), or touch the path parameters the route matched on.
+
+        Policies in the assembled order:
+
+        * `nano-message-set-method.yml`
+        * `nano-message-set-uri.yml`
+        * `nano-message-set-rewrite-response.yml`
+
+        Request body:
+
+        ```json
+        {
+          "orderId": "ORD-1001"
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"orderId": "ORD-1001"}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /set/literal:
+    post:
+      operationId: messageSetLiteral
+      tags: [message]
+      summary: "Set a literal body: the value is text unless valueType says otherwise"
+      x-shot: 05-set-literal
+      description: |
+        `Set`'s `valueType` defaults to a **literal**, and that default is the
+        source of the most common silent failure in this gateway: a body written
+        as `{"a": 1}` without `valueType: jsonata` is sent as the text
+        `{"a": 1}`, and a body written as `$uppercase('x')` is sent as the text
+        `$uppercase('x')`.
+        
+        ```yaml
+        kind: Set
+        spec:
+          messageBody:
+            messageName: response
+            value: '{"note": "this text was NOT evaluated: $uppercase(''x'')", "literal": true}'
+        ```
+        
+        The captured response is the proof: the JSONata-looking fragment is
+        still there, verbatim.
+        
+        Add `valueType: jsonata` **at spec level** (`defects/13`) and the same
+        field becomes an expression that builds the body. That is what every
+        other operation in this project uses.
+
+        Policies in the assembled order:
+
+        * `nano-message-set-literal.yml`
+
+        Request body:
+
+        ```json
+        {
+          "anything": true
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"anything": true}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /handlebars/render:
+    post:
+      operationId: messageHandlebars
+      tags: [message]
+      summary: "Handlebars: build a non-JSON response from the parsed request"
+      x-shot: 06-handlebars
+      description: |
+        `HandlebarsTemplate` renders a template into a message body or a
+        variable - the way to answer with text, HTML or CSV without fighting
+        JSONata's object-construction rules:
+        
+        ```yaml
+        kind: HandlebarsTemplate
+        spec:
+          input:
+            - message: request
+          template: 'Order {{message.body.order.id}} for {{message.body.order.customer}} totals {{message.body.order.total}} ({{message.method}} {{message.uri}})'
+          destination:
+            messageBody:
+              message: response
+        ```
+        
+        `input` is the part that is easy to get wrong. It is an **array of
+        objects**, and the two allowed keys are `message` and `variables`:
+        
+        * `input: [{message: request}]` exposes `{{message.body}}`, `{{message.headers}}`,
+          `{{message.method}}`, `{{message.uri}}`, `{{message.version}}` (and
+          `{{message.status}}` for a response);
+        * `input: [{variables: [name, ...]}]` exposes those assembly variables
+          as `{{variables.name}}`;
+        * with no `input` the template sees **nothing** and renders blanks - no
+          error, just empties.
+        
+        The documentation lists `input` as "list of AssemblyContext data" with
+        the `message` row typed as `object`; writing `input: [message]` (a
+        string) also loads, and `input: [messages: ...]` is rejected with
+        `unknown variant 'messages', expected 'variables' or 'message'`
+        (`defects/18`).
+        
+        `{{message.body...}}` only resolves because `Parse` ran first: `body`
+        is present in the template context **only if the payload is parsed as
+        JSON**.
+        
+        The response is text, and no `Content-Type` is set for you - the sample
+        adds one with `Set(messageHeader)`. Declaring that `text/plain` schema
+        in the OpenAPI document, however, is fatal: it makes the runtime reject
+        the whole API (`defects/08`), so the contract documents the text in
+        prose and the captured example shows it.
+
+        Policies in the assembled order:
+
+        * `nano-message-parse-json.yml`
+        * `nano-message-handlebars.yml`
+        * `nano-message-set-handlebars-header.yml`
+
+        Request body:
+
+        ```json
+        {
+          "order": {
+            "id": "ORD-1001",
+            "customer": "ada lovelace",
+            "total": 37.5
+          }
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"order": {"id": "ORD-1001", "customer": "ada lovelace", "total": 37.5}}
+      responses:
+        '200':
+          description: |
+            The rendered text body. Declaring a `text/plain` schema here
+            crash-loops the runtime (defects/08), so the shape is prose
+            and the captured example below.

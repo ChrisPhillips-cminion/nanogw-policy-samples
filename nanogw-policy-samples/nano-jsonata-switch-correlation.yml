@@ -1,0 +1,17 @@
+kind: Switch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-jsonata-switch-correlation
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - condition: $exists($header('request', 'X-Correlation-Id'))
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-set-correlation:1.0.0
+  otherwise:
+    - $ref: nanogw-policy-samples:nano-jsonata-set-correlation-fallback:1.0.0

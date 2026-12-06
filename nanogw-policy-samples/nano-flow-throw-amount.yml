@@ -1,0 +1,16 @@
+kind: Throw
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-flow-throw-amount
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  error:
+    CustomError:
+      message: amount must be greater than zero
+      messageType: plain
+      status: 422

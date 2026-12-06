@@ -1,0 +1,54 @@
+kind: OperationSwitch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-flow-operation-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - conditions:
+        - verbPath:
+            path: /guard/if
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-flow-if-guard:1.0.0
+        - $ref: nanogw-policy-samples:nano-flow-set-guard-response:1.0.0
+    - conditions:
+        - verbPath:
+            path: /error/custom
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-flow-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-flow-if-amount:1.0.0
+        - $ref: nanogw-policy-samples:nano-flow-set-amount-ok:1.0.0
+    - conditions:
+        - verbPath:
+            path: /flow/early-return
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-flow-if-skip:1.0.0
+        - $ref: nanogw-policy-samples:nano-flow-set-normal:1.0.0
+    - conditions:
+        - verbPath:
+            path: /recover/try
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-flow-try-recover:1.0.0
+        - $ref: nanogw-policy-samples:nano-flow-set-finally-report:1.0.0
+    - conditions:
+        - verbPath:
+            path: /fallback/or
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-flow-or-fallback:1.0.0
+    - conditions:
+        - verbPath:
+            path: /security/block
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-flow-block-attack:1.0.0
+        - $ref: nanogw-policy-samples:nano-flow-set-allowed:1.0.0

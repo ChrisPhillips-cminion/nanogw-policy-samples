@@ -1,0 +1,438 @@
+openapi: 3.0.3
+info:
+  title: "Nano Gateway traffic policies: CORS, count limits, cache, SQL injection"
+  version: 1.0.0
+  contact:
+    name: Nano Gateway policy samples
+  description: |
+    # Traffic policies on the Nano Gateway
+
+    Five policies that sit *around* the payload: what a browser is allowed to
+    send, how many times a client may call, what can be answered from memory, and
+    what must never reach the backend.
+
+    | Operation | Policy | Pattern |
+    |---|---|---|
+    | `OPTIONS /cors/allowed` | `corsAllowed` | CORS preflight from an allowed origin |
+    | `OPTIONS /cors/denied` | `corsDenied` | CORS preflight from a denied origin |
+    | `GET /limit/count` | `countLimit` | refuse the call after N increments in a window |
+    | `GET /cache/read` | `cacheRead` | one response, two callers, the second one served from memory |
+    | `GET /security/sqli` | `sqliAllowed` | a clean parameter passes through |
+
+    `CORS` is attached to the API (`spec.cors`), not to an assembly; the other
+    three are assembly policies. `RateLimit` is deliberately absent: on this
+    gateway a rate limit is a *plan* setting
+    (`Plan.spec.extensions.webm-gateway.spec.withRateLimit`), so it belongs to
+    the product rather than to an operation.
+
+servers:
+  - url: /nano-traffic
+tags:
+  - name: traffic
+    description: Traffic policies
+paths:
+  /cors/allowed:
+    options:
+      operationId: trafficCorsAllowed
+      tags: [traffic]
+      summary: "CORS preflight from an allowed origin"
+      x-shot: 01-cors-allowed
+      description: |
+        `CORS` is **not** an assembly policy: it is attached to the API itself,
+        as `spec.cors` in the API CR, and the gateway answers the preflight
+        before any assembly runs. That is why this operation needs no policies
+        behind it - the `OPTIONS` request never reaches `OperationSwitch`.
+        
+        ```yaml
+        kind: API
+        spec:
+          cors:
+            $ref: 'nanogw-policy-samples:nano-traffic-cors:1.0.0'
+        ```
+        
+        The rules themselves are a list, evaluated in order, first match wins:
+        
+        ```yaml
+        kind: CORS
+        spec:
+          rules:
+            - action: allow
+              originList: ['https://app.example.test']
+              allowMethods: [GET, POST, OPTIONS]
+              allowHeaders: [Content-Type, X-Request-Id]
+              exposeHeaders:
+                predefined: true
+                backend: true
+              maxAge: 600
+              allowCredentials: false
+            - action: deny
+              originList: ['https://evil.example.test']
+        ```
+        
+        `originList: ['*']` (what every other API in this project ships) is the
+        permissive default; naming origins is what makes the policy a policy.
+        `exposeHeaders.predefined` exposes the gateway's own headers (rate-limit
+        and count-limit counters) and `exposeHeaders.backend` passes the
+        backend's headers through to browser JavaScript - without
+        `exposeHeaders`, a browser cannot read a single non-simple response
+        header even though `curl` can.
+        
+        Two details worth knowing:
+        
+        * the rule must exist for **that** origin; there is no fallthrough. An
+          origin matching no rule gets no CORS headers at all, and a browser
+          reports that as a network error, not as a `403`;
+        * `maxAge` is what stops the browser re-preflighting every request. It is
+          accepted by lint - and then dropped on the floor: the field the
+          gateway itself reads is `maxAgeSeconds`, which lint rejects. The
+          sample keeps `maxAge` so the project lints, and the captured preflight
+          therefore carries no `Access-Control-Max-Age` at all. See
+          `defects/23-cors-max-age-is-dropped.md`.
+        
+        The preflight is answered by the gateway *before* the assembly runs and
+        *without* the subscription credentials - browsers do not send them on a
+        preflight - so this call succeeds unauthenticated while the same path
+        with a real method still needs the plan.
+
+        Policies in the assembled order:
+
+        * `nano-traffic-set-cors-echo.yml`
+
+        Request headers: `-H 'Origin: https://app.example.test' -H 'Access-Control-Request-Method: GET' -H 'Access-Control-Request-Headers: X-Request-Id'`
+
+      x-example-headers: {"Origin": "https://app.example.test", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "X-Request-Id"}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /cors/denied:
+    options:
+      operationId: trafficCorsDenied
+      tags: [traffic]
+      summary: "CORS preflight from a denied origin"
+      x-shot: 02-cors-denied
+      description: |
+        The same CORS rules, the same gateway, a different `Origin`. The `deny`
+        rule matches, and the response carries **no** `Access-Control-Allow-*`
+        headers - which is what makes the browser refuse to send the real
+        request.
+        
+        This is worth capturing because it looks like nothing happened: the
+        status line alone does not tell you the origin was rejected, and
+        `Access-Control-Allow-Origin` is simply absent rather than set to
+        `false` or to the empty string. A test that asserts on the status code
+        passes whether CORS works or not; the assertion has to be on the
+        headers (`./test-traffic.sh` asserts both directions).
+        
+        The other trap is that CORS is *not* authorisation. A denied preflight
+        only stops browsers; `curl`, a server, or a misconfigured proxy can still
+        call the API, and the assembly still has to authenticate and authorise
+        the request itself.
+        
+        The rule that produces this answer, in `nano-traffic-cors.yml` - rules
+        are evaluated in order, and a `deny` rule is the only way to *stop* the
+        gateway from echoing the allow headers it would otherwise add:
+        
+        ```yaml
+        kind: CORS
+        spec:
+          rules:
+            - action: allow
+              originList: ['https://app.example.test']
+              allowMethods: [GET, POST, OPTIONS]
+              allowHeaders: [Content-Type, X-Request-Id, X-Version]
+              maxAge: 600                  # dropped: the CRD wants maxAgeSeconds (defects/23)
+            - action: deny
+              originList: ['https://evil.example.test']
+        ```
+
+        Policies in the assembled order:
+
+        * `nano-traffic-set-cors-echo.yml`
+
+        Request headers: `-H 'Origin: https://evil.example.test' -H 'Access-Control-Request-Method: GET'`
+
+      x-example-headers: {"Origin": "https://evil.example.test", "Access-Control-Request-Method": "GET"}
+      responses:
+        '200':
+          description: |
+            `deny` matches: no `Access-Control-Allow-*` header is set,
+            which is how a browser learns to block the request.
+  /limit/count:
+    get:
+      operationId: trafficCountLimit
+      tags: [traffic]
+      summary: "CountLimit: refuse the call after N increments in a window"
+      x-shot: 03-count-limit
+      x-shot-primes: 2
+      description: |
+        `CountLimit` is the policy that stops a caller at N calls. It is split in
+        two resources on purpose: a `CountLimitDef` holds the *numbers*, and the
+        `CountLimit` policy points at it, so the same definition can be reused by
+        several assemblies and changed in one place.
+        
+        ```yaml
+        kind: CountLimitDef
+        spec:
+          max: 2
+          autoDecrement: false
+          extensions:
+            dp-nano-gateway:
+              apiVersion: api.ibm.com/v1
+              spec:
+                dynamicValue: $queryParameter('request', 'client')
+        ```
+        
+        ```yaml
+        kind: CountLimit
+        spec:
+          limits:
+            - limitDef:
+                name: calls-per-window
+                definition:
+                  $ref: 'nanogw-policy-samples:nano-traffic-limit-def:1.0.0'
+                operation:
+                  operation: increment
+        ```
+        
+        `autoDecrement` is the field that decides what kind of limit you get,
+        and the default (`true`) is almost never what people mean:
+        
+        * `autoDecrement: true` (default) decrements the count at the end of the
+          transaction, so the limit bounds **concurrency**, not call volume - a
+          serial client never trips it, no matter how many times it calls;
+        * `autoDecrement: false` leaves the count alone, so with
+          `operation: increment` the third call fails - which is the rate-limit
+          behaviour most people are after.
+        
+        Write `operation` as a bare string. The lint schema also accepts the
+        object form `operation: {increment: {}}`, and lint will pass, but the
+        gateway's own parser only accepts the unit form: the publish is rejected
+        with `parsing action countLimit: invalid type: map, expected unit` and
+        the API is left half-published with no runtime at all.
+        
+        The failure is a *policy error*, not a `429` you wrote yourself: the
+        captured response is the gateway's `count limit exceeded` error, with
+        status `429`. There is no `Retry-After`, and no window in the response,
+        because `CountLimitDef` has no interval at all - `max`, `autoDecrement`,
+        `dynamicValue`, `weightExpr` and nothing else. To get a limit that
+        resets, use the plan-level rate limit
+        (`Plan.spec.extensions.dp-gateway.spec.withRateLimit`), which is a
+        different mechanism for a different job.
+        
+        The counter is keyed by the extracted identity **plus** `dynamicValue` -
+        a JSONata expression added to the key, which is the only way to get more
+        granularity than "per application". Here `?client=` picks the bucket, so
+        one caller cannot exhaust another's allowance and the test matrix can
+        always start from a clean one.
+        
+        Note where `dynamicValue` goes: under
+        `spec.extensions.dp-nano-gateway.spec`, not under `spec`. Written at the
+        top level - which is what the reference page shows - lint accepts it and
+        the publish silently drops it, leaving one global counter shared by every
+        caller. The generated CR is the proof: `"definition": {"autoDecrement":
+        false, "dynamicValue": "...", "max": 2}` only when the extension is
+        right. See `defects/25-countlimitdef-dynamicvalue-is-dropped.md`.
+        
+        That matters more than it sounds: **a counter never expires**. There is
+        no window, no reset, no TTL on `CountLimitDef` - once a key is exhausted
+        it stays exhausted until the gateway's store is cleared. The sample
+        primes the limit with two discarded calls and records the third; the
+        matrix in `./test-traffic.sh` asserts `200`, `200`, `429` in order on a
+        fresh key.
+
+        Policies in the assembled order:
+
+        * `nano-traffic-count-limit.yml`
+        * `nano-traffic-set-limit-response.yml`
+
+      parameters:
+        - name: client
+          in: query
+          required: true
+          description: "count-limit key suffix"
+          schema:
+            type: string
+          example: demo
+      responses:
+        '429':
+          description: |
+            The gateway's count-limit error.
+  /cache/read:
+    get:
+      operationId: trafficCacheRead
+      tags: [traffic]
+      summary: "Cache: one response, two callers, the second one served from memory"
+      x-shot: 04-cache-read
+      description: |
+        `Cache` wraps a list of actions. On a miss it runs them and stores the
+        named outputs; on a hit it **skips them entirely** and restores the
+        outputs, which is why the thing being cached has to be named twice -
+        once as the key, once as the output:
+        
+        ```yaml
+        kind: Cache
+        spec:
+          inputs:
+            - custom:
+                expression: "$relativeUrl('request')"
+          outputs:
+            - messageBody:
+                name: response
+          expire:
+            static:
+              seconds: 60
+          execute:
+            - $ref: 'nanogw-policy-samples:nano-traffic-set-cache-response:1.0.0'
+        ```
+        
+        `inputs` and `outputs` are **single-key maps**, not `{name, value}`
+        pairs: `custom: {expression: ...}`, `messageHeader: {name: ..., message:
+        ...}`, `messageBody: {name: response}`. Written as `- name: cacheKey` /
+        `- messageBody`, lint is happy and the gateway does not read the entry at
+        all, so the cache never hits. See
+        `defects/27-cache-inputs-are-single-key-maps.md`.
+        
+        `expire` is a `oneOf`, and this is the interesting part of the policy -
+        the TTL does not have to be a constant:
+        
+        * `static: {seconds: 60}` - the sample;
+        * `fromMessageHeader: {headerName: Cache-Control, messageName: request}`
+          - honour the caller's TTL;
+        * `fromVariable: {name: ttl}` - whatever an earlier policy computed;
+        * `fromCacheControl: {messageName: request}` - full `Cache-Control`
+          parsing, including `no-store`.
+        
+        The captured example is a **miss**: the response echoes `X-Version: v1`.
+        The demonstration is the second call, which the matrix makes with
+        `X-Version: v2` and the same cache key - and still gets `v1` back,
+        because the body was cached and the assembly never re-ran. That is the
+        property to test: not "is caching configured" but "does a changed input
+        that is not part of the key still return the old response".
+        
+        Two consequences: anything stateful in the cached actions (a counter, an
+        audit event) happens once per cache entry, and `outputs` should include
+        every message part the caller can observe - cache `messageBody` only and
+        a cached response can carry the *previous* caller's headers.
+        
+        `$relativeUrl` here is relative to the API, not to the product:
+        `/cache/read?key=alpha`, with no `/1.0.0/nano-traffic` prefix (see
+        `defects/20`). And an entry outlives a republish for its whole TTL, so a
+        test that reuses a key can read a response produced by an older build -
+        which is why the matrix and the capture both use a fresh `?key=`.
+
+        Policies in the assembled order:
+
+        * `nano-traffic-cache.yml`
+
+        Request headers: `-H 'X-Version: v1'`
+
+      parameters:
+        - name: key
+          in: query
+          required: true
+          description: "cache key suffix; any new value forces a miss"
+          schema:
+            type: string
+          example: alpha
+      x-example-headers: {"X-Version": "v1"}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /security/sqli:
+    get:
+      operationId: trafficSqliAllowed
+      tags: [traffic]
+      summary: "SQLInjectionFilter: a clean parameter passes through"
+      x-shot: 05-sqli-allowed
+      description: |
+        `SQLInjectionFilter` looks at the request *before* the assembly continues
+        and rejects payloads that look like SQL injection:
+        
+        ```yaml
+        kind: SQLInjectionFilter
+        spec:
+          filterOn:
+            - query
+            - header
+          injectionRules: default
+          message: request
+        ```
+        
+        `filterOn` is one of three values - `uri` (the URI, which is where query
+        parameters live), `body`, or `bodyAndUri` - and `message`
+        names the message to inspect (the sample filters the request). Note what
+        is **not** filterable: headers. A payload in a header, a cookie or a path
+        parameter is not looked at by this policy at all, which matters if the
+        backend puts those into SQL.
+        
+        `body` is not free to use: the runtime refuses to filter a body it has
+        not parsed (`Cannot run SQL Injection filter on payload which is not
+        parsed json`), so a `body` or `bodyAndUri` filter has to come *after* a
+        `Parse` policy. `uri` needs nothing, which is why the sample filters
+        that - and `uri` already covers the query string, where injection
+        payloads usually arrive.
+        
+        `injectionRules.predefined` selects rule families - `likeMatch`,
+        `escapeSequence`, `keywordInjection`, `mSSQLCommands`, `metacharacters`,
+        `oracleBufferOverflow`, `commands`, `simpleMetacharacters`, `orAndAttack`
+        - and `injectionRules.custom` is where you add your own patterns. That is
+        the lint list, and it is not the runtime list: the gateway knows
+        `msSqlCommands`, `andOrAttack`, and no `commands` at all, and it treats a
+        name it does not recognise as a *custom* filter, then refuses to start
+        because `spec.sqlInjectFilters.custom` does not define one. Only the
+        intersection of the two lists is safe, which is why the sample asks for
+        the six families that both lint and run - `likeMatch`, `escapeSequence`,
+        `keywordInjection`, `metacharacters`, `oracleBufferOverflow`,
+        `simpleMetacharacters` - and it is `escapeSequence` that does the work on
+        the classic payloads. See
+        `defects/24-sql-injection-rule-name-drift.md`.
+        
+        The block is a **`500`**, not a `400`: the gateway classifies an
+        injection attempt as a runtime error, so it lands in your error-rate
+        dashboards and not in your 4xx ones, and the response body is the
+        generic `Internal Server Error`. The query string is not echoed back,
+        which is the point - the payload never reaches the assembly.
+        
+        What the rules actually see is the URI **after `+` becomes a space, but
+        not after `%20` does**. The same payload written two ways therefore gets
+        two answers:
+        
+        | request | what the filter reads | result |
+        | --- | --- | --- |
+        | `?name=ada%27+OR+1%3D1--` | `name=ada' OR 1=1--` | `500`, blocked |
+        | `?name=ada%27%20OR%201%3D1--` | unchanged | `200`, **passed** |
+        
+        That is a real hole and the sample does not hide it: the matrix asserts
+        the bypass so the day it is fixed the build fails (`./test-traffic.sh`,
+        "`%20` bypass"). Treat `SQLInjectionFilter` as one layer, not as the
+        layer - a `Parse` + `body` filter and a schema that rejects unexpected
+        characters do more for you than a rule list. See
+        `defects/26-sql-injection-filter-percent-encoding-bypass.md`.
+        
+        A clean call is unremarkable: the policy is a filter in front of the
+        assembly and the response is whatever the assembly produced. That is
+        exactly why the next operation exists - the interesting case is the
+        block, and the block is easy to mis-attribute to the backend.
+
+        Policies in the assembled order:
+
+        * `nano-traffic-sqli.yml`
+        * `nano-traffic-set-sqli-response.yml`
+
+        The same operation with an injection payload in `name` - a second
+        capture, because a 400 has no JSON body to show in the first one:
+
+      parameters:
+        - name: name
+          in: query
+          required: true
+          description: "a search term"
+          schema:
+            type: string
+          example: ada
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.

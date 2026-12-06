@@ -1,0 +1,44 @@
+kind: OperationSwitch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-traffic-operation-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - conditions:
+        - verbPath:
+            path: /cors/allowed
+            verb: OPTIONS
+      execute:
+        - $ref: nanogw-policy-samples:nano-traffic-set-cors-echo:1.0.0
+    - conditions:
+        - verbPath:
+            path: /cors/denied
+            verb: OPTIONS
+      execute:
+        - $ref: nanogw-policy-samples:nano-traffic-set-cors-echo:1.0.0
+    - conditions:
+        - verbPath:
+            path: /limit/count
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-traffic-count-limit:1.0.0
+        - $ref: nanogw-policy-samples:nano-traffic-set-limit-response:1.0.0
+    - conditions:
+        - verbPath:
+            path: /cache/read
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-traffic-cache:1.0.0
+    - conditions:
+        - verbPath:
+            path: /security/sqli
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-traffic-sqli:1.0.0
+        - $ref: nanogw-policy-samples:nano-traffic-set-sqli-response:1.0.0

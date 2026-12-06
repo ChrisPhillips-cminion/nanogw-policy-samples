@@ -1,0 +1,19 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-shape-read-headers
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  valueType: jsonata
+  messageBody:
+    messageName: response
+    value: |
+      {
+        "tenant": $header('request', 'X-Tenant'),
+        "requestId": $header('request', 'X-Request-Id')
+      }

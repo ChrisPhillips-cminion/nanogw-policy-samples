@@ -1,0 +1,14 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch-set-between-50-100
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  messageBody:
+    messageName: response
+    value: '{"matched":"50-to-100","condition":"$number(value) >= 50 and $number(value) <= 100"}'

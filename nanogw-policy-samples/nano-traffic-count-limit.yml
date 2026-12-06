@@ -1,0 +1,17 @@
+kind: CountLimit
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-traffic-count-limit
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  limits:
+    - limitDef:
+        name: calls-per-window
+        definition:
+          $ref: nanogw-policy-samples:nano-traffic-limit-def:1.0.0
+        operation: increment

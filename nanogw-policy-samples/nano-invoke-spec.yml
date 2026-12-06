@@ -1,0 +1,498 @@
+openapi: 3.0.3
+info:
+  title: Nano Gateway Invoke Policy Samples
+  version: 1.0.0
+  description: |
+    # DataPower Nano Gateway `invoke` policy - worked examples
+
+    This API demonstrates the **invoke** policy of the DataPower Nano Gateway.
+    Every documented option of the policy is exercised by a dedicated
+    operation, so it is always clear which assembly statement produces which
+    behavior:
+
+    | Operation | Invoke options exercised |
+    |---|---|
+    | `GET /basic` | Minimal invoke: `url` (plain), `verb: GET`, `timeout`, `tlsClientProfile`, default `inputMessage`/`outputMessage` |
+    | `GET /verb?verb=...` | The `verb` dropdown - all seven supported HTTP verbs, routed with a `switch` policy |
+    | `GET /url-type?urlType=...` | The `urlType` dropdown - `plain`, `variables` (with a `set` policy defining the variable), and `jsonata` |
+    | `GET /http-version?version=...` | The `version` dropdown - `HTTP/1.0`, `HTTP/1.1`, `HTTP/2` |
+    | `GET /output-message` | `output` (the project CR spelling of `outputMessage`) - the backend response is captured into an intermediate message (`healthCheckResult`), parsed, and copied to the caller by a `set` policy with `valueType: jsonata` using the JSONata `$body()` function |
+    | `GET /status-exception` | `statusException` - a backend `405` is converted into a thrown assembly error (canonical `Method Not Allowed`) instead of being passed through |
+
+    ## Backend used
+
+    All operations invoke the same unauthenticated **deep-health-check**
+    style endpoint of this API Connect cluster:
+
+    ```
+    https://api.apic12.apps.ocp.example.com/api/cloud/provider/identity-providers
+    ```
+
+    * `GET` returns `200` with a JSON document (the list of configured
+      identity providers).
+    * Every other verb (`POST`, `PUT`, `DELETE`, `PATCH`, `HEAD`, `OPTIONS`)
+      returns `405`, which makes the backend perfect for demonstrating the
+      `verb` and `statusException` options.
+
+    ## What was created to make this API work
+
+    * The **Nano Gateway Service** (`ngw-gateway-service`) had to be attached
+      to the target catalog (sandbox) before anything could be published -
+      the catalog originally had no gateway attached.
+    * The invoke policies use the catalog default TLS client profile
+      (`tls-client-profile-catalog-default`) so the gateway trusts the
+      cluster ingress CA when calling the HTTPS backend.
+    * Calling the published API requires a **client id + client secret**
+      (see security schemes below), so a consumer org, an application and a
+      subscription to this product are needed. The assembly enforces this
+      with `ExtractIdentity` -> `Authenticate` -> `Authorize` (subscription)
+      policies, mirroring the official DataPower Nano Gateway samples.
+
+    ## How the assembly is structured
+
+    The invoke policies are wrapped in `switch` and `OperationSwitch`
+    policies (also documented samples in this project) so that a single
+    query parameter selects the option to demonstrate. The invoke policies
+    themselves each set exactly one option differently - see the operation
+    descriptions.
+
+    ## Calling the published API
+
+    Once the product is published to a catalog, the URL is:
+
+    ```
+    https://<product>-<catalog>-<org>.nanogw.<ingress-domain>/<product-version>/nano-invoke/<operation>
+    ```
+
+    for example (sandbox catalog in the sample-org organization):
+
+    ```
+    https://nano-invoke-product-sandbox-sample-org.nanogw.apic12.apps.ocp.example.com/1.0.0/nano-invoke/basic
+    ```
+
+    Pass the `X-IBM-Client-Id` and `X-IBM-Client-Secret` headers of a
+    subscribed application with every call.
+
+  contact:
+    name: Nano Gateway policy samples
+  x-ibm-name: nano-invoke
+servers:
+  - url: /nano-invoke
+    description: Base path of the invoke policy sample API
+paths:
+  /basic:
+    get:
+      operationId: invokeBasic
+      tags: [invoke]
+      summary: Minimal invoke - plain URL, GET verb, catalog default TLS profile
+      description: |
+        The simplest possible `invoke` policy:
+
+        ```yaml
+        kind: Invoke
+        spec:
+          endpoint:
+            http:
+              target:
+                url: https://api.apic12.../api/cloud/provider/identity-providers
+                urlType: plain
+                timeout: 60
+                tlsClientProfile: tls-client-profile-catalog-default:1.0.0
+                version: HTTP/1.1
+              verb: GET
+        ```
+
+        Notes:
+
+        * `inputMessage` and `outputMessage` are omitted, so the defaults
+          apply: the outgoing request is formed from the inbound `request`
+          message and the backend response is written to the `response`
+          message, which is what the API caller receives.
+        * `urlType: plain` means the URL is used exactly as written (no
+          variable substitution or expression evaluation).
+        * The response below is produced **by the backend**, not by this API -
+          the gateway simply forwards it. It is the JSON list of identity
+          providers configured on the cluster.
+
+      responses:
+        '200':
+          description: |
+            Backend response passed through by the invoke policy. The body is
+            the identity-provider list of the cluster (an array of provider
+            objects; content varies with the cluster configuration).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+              example:
+                - name: default-idp-2
+                  description: Default identity provider
+  /verb:
+    get:
+      operationId: invokeVerb
+      tags: [invoke]
+      summary: The verb dropdown - invoke the backend with any HTTP verb
+      description: |
+        The `verb` option of the invoke policy supports
+        `GET`, `POST`, `PUT`, `DELETE`, `PATCH`, `HEAD` and `OPTIONS`.
+        Choosing an HTTP verb in the policy editor is a dropdown, so this
+        operation exercises every entry of that dropdown.
+
+        A `switch` policy examines the `verb` query parameter (using the
+        JSONata expression `$queryParameter('request','verb')`) and executes
+        the matching invoke policy - one invoke policy per verb, each
+        identical except for its `verb:` value:
+
+        ```yaml
+        kind: Switch
+        spec:
+          cases:
+            - condition: "$queryParameter('request','verb') = 'POST'"
+              execute:
+                - $ref: ...:nano-invoke-verb-post:1.0.0
+            # ... PUT, DELETE, PATCH, HEAD, OPTIONS ...
+          otherwise:
+            - $ref: ...:nano-invoke-plain:1.0.0   # GET
+        ```
+
+        Because the backend only allows `GET`, this makes the verb visible in
+        the result: `GET` returns `200` with the identity-provider list, all
+        other verbs return the backend's `405 Not Allowed` response,
+        forwarded unchanged by the invoke policy.
+
+      parameters:
+        - name: verb
+          in: query
+          required: false
+          description: |
+            The value for the invoke policy `verb` option. Defaults to `GET`
+            (handled by the switch policy's `otherwise` branch).
+          schema:
+            type: string
+            enum: [GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS]
+            default: GET
+          example: POST
+      responses:
+        '200':
+          description: |
+            Returned for `verb=GET` (and by default). The body is the
+            identity-provider list forwarded from the backend.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+        '405':
+          description: |
+            Returned for `verb=POST`, `PUT`, `DELETE`, `PATCH`, `HEAD` or
+            `OPTIONS`: the invoke policy sends the request with that verb,
+            the backend answers `405 Not Allowed`, and the gateway forwards
+            the backend response (status, headers and body) unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                  message:
+                    type: array
+                    items:
+                      type: string
+              example:
+                status: 405
+                message: ['Not Allowed']
+  /url-type:
+    get:
+      operationId: invokeUrlType
+      tags: [invoke]
+      summary: The urlType dropdown - plain, variables and jsonata URLs
+      description: |
+        The `urlType` option of the invoke policy controls how the `url`
+        string is interpreted. It is a dropdown in the policy editor, so this
+        operation exercises every documented value:
+
+        * **plain** (default branch): the URL is a literal string.
+
+          ```yaml
+          url: https://api.apic12.../api/cloud/provider/identity-providers
+          urlType: plain
+          ```
+
+        * **variables**: `$(name)` sequences in the URL are substituted from
+          assembly variables. A `set` policy first defines the variable, then
+          the invoke policy uses it:
+
+          ```yaml
+          # set policy
+          spec:
+            variable:
+              messageName: identityProvidersPath
+              value: '/api/cloud/provider/identity-providers'
+          # invoke policy
+          url: https://api.apic12...$(identityProvidersPath)
+          urlType: variables
+          ```
+
+        * **jsonata**: the URL string is evaluated as a JSONata expression.
+          Note the extra quoting - the expression itself must be a string
+          concatenation of two JSONata string literals:
+
+          ```yaml
+          url: "'https://api.apic12...' & '/api/cloud/provider/identity-providers'"
+          urlType: jsonata
+          ```
+
+        All three branches invoke the same backend endpoint, so the response
+        body is identical for every `urlType` - the operation demonstrates
+        that each URL evaluation mode resolves to the same target.
+
+      parameters:
+        - name: urlType
+          in: query
+          required: false
+          description: |
+            The value for the invoke policy `urlType` option. Defaults to
+            `plain` (handled by the switch policy's `otherwise` branch).
+          schema:
+            type: string
+            enum: [plain, variables, jsonata]
+            default: plain
+          example: variables
+      responses:
+        '200':
+          description: |
+            The identity-provider list from the backend - identical for all
+            three URL types, proving each `urlType` resolved to the same
+            target URL.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+  /http-version:
+    get:
+      operationId: invokeHttpVersion
+      tags: [invoke]
+      summary: The version dropdown - HTTP/1.0, HTTP/1.1 and HTTP/2
+      description: |
+        The `version` option of the invoke policy selects the HTTP protocol
+        version used **for the gateway-to-backend connection**. It is a
+        dropdown in the policy editor, so this operation exercises every
+        documented value: `HTTP/1.0`, `HTTP/1.1` and `HTTP/2`.
+
+        A `switch` policy on the `version` query parameter selects one of
+        three invoke policies that are identical except for their `version:`
+        value.
+
+        Observed behavior in this cluster: **all three values succeed**
+        (`HTTP/2` included) and return the backend response. The OpenShift
+        router in front of the backend does not offer HTTP/2 via ALPN
+        (verified with `openssl s_client -alpn h2`, which reports "No ALPN
+        negotiated"), so when `version: HTTP/2` is requested the gateway
+        evidently falls back to a mutually supported protocol rather than
+        failing the connection. The option is exercised exactly as
+        documented; the honest outcome in this environment is a 200.
+
+        The `switch` that fans out, and one of the three invoke policies it
+        selects - they differ only in `version`:
+
+        ```yaml
+        kind: Switch
+        spec:
+          cases:
+            - condition: "$queryParameter('request','version') = 'HTTP/1.0'"
+              execute: [ { $ref: '...:nano-invoke-version-10:1.0.0' } ]
+            - condition: "$queryParameter('request','version') = 'HTTP/2'"
+              execute: [ { $ref: '...:nano-invoke-version-20:1.0.0' } ]
+          otherwise:
+            - $ref: 'nanogw-policy-samples:nano-invoke-version-11:1.0.0'
+        ---
+        kind: Invoke
+        spec:
+          endpoint:
+            http:
+              target:
+                url: https://.../api/cloud/provider/identity-providers
+                urlType: plain
+                timeout: 60
+                tlsClientProfile: tls-client-profile-catalog-default:1.0.0
+                version: HTTP/1.1      # HTTP/1.0 | HTTP/1.1 | HTTP/2
+              verb: GET
+        ```
+
+        `version` describes the hop the gateway *initiates*; it has no effect on
+        the protocol the caller used to reach the gateway.
+
+      parameters:
+        - name: version
+          in: query
+          required: false
+          description: |
+            The value for the invoke policy `version` option. Defaults to
+            `HTTP/1.1` (handled by the switch policy's `otherwise` branch).
+          schema:
+            type: string
+            enum: ['HTTP/1.0', 'HTTP/1.1', 'HTTP/2']
+            default: HTTP/1.1
+          example: HTTP/1.0
+      responses:
+        '200':
+          description: |
+            Returned for all three `version` values in this cluster:
+            the identity-provider list forwarded from the backend. For
+            `HTTP/2` this reflects the gateway's protocol fallback, since
+            the backend ingress offers no HTTP/2 via ALPN.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+  /output-message:
+    get:
+      operationId: invokeOutputMessage
+      tags: [invoke]
+      summary: outputMessage - capture the backend response in an intermediate message
+      description: |
+        By default the invoke policy writes the backend response to the
+        `response` message, which is returned to the API caller. The
+        `outputMessage` option redirects the backend response to a named
+        **intermediate** message instead, so further policies can inspect or
+        transform it before anything reaches the caller.
+
+        This operation runs four policies:
+
+        1. an invoke policy with `output: healthCheckResult` - the backend
+           response is stored in the intermediate message
+           `healthCheckResult` and is **not** returned to the caller
+           directly. (`output:` is the Studio project CR spelling of the
+           option that the policy documentation calls `outputMessage`.)
+        2. a `parse` policy with `documentType: json` and
+           `input: healthCheckResult` - the invoke leaves the backend body
+           in the gateway's raw "Loaded" state, and the JSONata `$body()`
+           function cannot read it until the message has been parsed.
+           Parsing happens **in place** on the intermediate message.
+        3. a `set` policy that copies the parsed body into the response:
+
+           ```yaml
+           kind: Set
+           spec:
+             valueType: jsonata
+             messageBody:
+               messageName: response
+               value: "$string($body('healthCheckResult'))"
+           ```
+
+           Two subtleties are demonstrated here: `valueType: jsonata` is
+           required because set values are plain literals by default, and
+           `$string(...)` is required because the body value must be a
+           string.
+        4. a second `set` policy that sets the response `Content-Type`
+           header to `application/json`.
+
+        The caller therefore receives the same body as `/basic`, but only
+        because policies 2 and 3 explicitly made the intermediate message
+        readable and copied it out. If the `set` policy were removed, the
+        response body would be empty - demonstrating that `output`
+        really does isolate the backend response from the caller.
+
+      responses:
+        '200':
+          description: |
+            The identity-provider list, parsed out of the intermediate
+            `healthCheckResult` message and copied into the response by the
+            `set` policy.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+  /status-exception:
+    get:
+      operationId: invokeStatusException
+      tags: [invoke]
+      summary: statusException - turn a backend 405 into an assembly error
+      description: |
+        By default the invoke policy forwards whatever status code the
+        backend returns. The `statusException` option instead makes the
+        gateway **throw an assembly error** when the backend response status
+        matches one of the configured patterns, so error handling (catch
+        blocks, `throw` policies, custom error responses) can react to it.
+
+        This operation invokes the backend with `verb: POST`, which the
+        backend answers with `405 Not Allowed`, and configures the
+        statusException **inside `endpoint.http`**:
+
+        ```yaml
+        endpoint:
+          http:
+            statusException:
+              - pattern: '405'
+            target: { ... }
+            verb: POST
+        ```
+
+        Instead of the pass-through `405` that `GET /verb?verb=POST`
+        returns (backend status **and** backend body
+        `{"status":405,"message":["Not Allowed"]}` forwarded unchanged),
+        the statusException converts the matching backend status into a
+        **thrown assembly error**. Because this assembly defines no `catch`
+        handling, the gateway's default error handler renders the result:
+        HTTP 405 with the canonical plain-text body `Method Not Allowed`.
+        The caller-visible differences from the pass-through case are the
+        error-generated body (canonical message instead of the backend
+        payload) and the fact that no assembly policies after the invoke
+        run - exactly the semantics an error-handling flow needs.
+
+      responses:
+        '405':
+          description: |
+            The backend `405` matched the `statusException` pattern and was
+            converted into an assembly error; the default error handler
+            answers with status 405 and the canonical plain-text body
+            `Method Not Allowed` (no `content` is declared for this
+            response - the Nano Gateway runtime only supports JSON
+            response schemas, and declaring a `text/plain` schema makes the
+            runtime fail to start). (Contrast with `GET /verb?verb=POST`,
+            which returns the backend `405` with the backend's own JSON
+            body unchanged.)
+        '200':
+          description: |
+            Returned only if the backend stops answering `405` to POST (not
+            the case for the current backend): the backend response would
+            then be passed through normally.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+components:
+  securitySchemes:
+    clientID:
+      type: apiKey
+      in: header
+      name: X-IBM-Client-Id
+      description: Client id of a subscribed application (ExtractIdentity/Authenticate policies)
+    clientSecret:
+      type: apiKey
+      in: header
+      name: X-IBM-Client-Secret
+      x-key-type: client_secret
+      description: Client secret of a subscribed application (ExtractIdentity/Authenticate policies)
+security:
+  - clientID: []
+    clientSecret: []
+tags:
+  - name: invoke
+    description: Operations demonstrating the DataPower Nano Gateway invoke policy

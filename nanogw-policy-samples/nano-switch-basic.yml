@@ -1,0 +1,23 @@
+kind: Switch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch-basic
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - condition: "$queryParameter('request','case') = 'alpha'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-case-alpha:1.0.0
+    - condition: "$queryParameter('request','case') = 'beta'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-case-beta:1.0.0
+    - condition: "$queryParameter('request','case') = 'gamma'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-case-gamma:1.0.0
+  otherwise:
+    - $ref: nanogw-policy-samples:nano-switch-set-case-default:1.0.0

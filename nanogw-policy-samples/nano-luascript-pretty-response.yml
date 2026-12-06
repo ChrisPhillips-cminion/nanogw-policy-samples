@@ -1,0 +1,34 @@
+kind: LuaScript
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-luascript-pretty-response
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  source: |
+    -- Gateway pattern: build a shaped response without a backend (service metadata,
+    -- health enrichment, feature flags) and pretty-print it for humans.
+    local resp = context:create_message('response')
+
+    local payload = {
+      service = 'nano-luascript',
+      pattern = 'inline response from a Lua Script policy',
+      generatedAt = os.date('!%Y-%m-%dT%H:%M:%SZ'),
+      patterns = {
+        'audit enrichment',
+        'text normalisation',
+        'log parsing',
+        'token freshness',
+        'header normalisation',
+      },
+    }
+    payload.patternCount = #payload.patterns
+
+    resp.status = 200
+    resp.headers:set('Content-Type', 'application/json')
+    resp.headers:set('X-Body-Source', 'lua-script-policy')
+    resp.body:write(json.encode(payload, true))

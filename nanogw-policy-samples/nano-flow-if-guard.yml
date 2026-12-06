@@ -1,0 +1,14 @@
+kind: If
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-flow-if-guard
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  condition: $exists($header('request', 'X-Mode'))
+  execute:
+    - $ref: nanogw-policy-samples:nano-flow-set-guard:1.0.0

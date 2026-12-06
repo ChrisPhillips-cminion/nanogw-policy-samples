@@ -1,0 +1,54 @@
+kind: OperationSwitch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch-operation-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - conditions:
+        - verbPath:
+            path: /basic
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-basic:1.0.0
+    - conditions:
+        - verbPath:
+            path: /first-match
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-first-match:1.0.0
+    - conditions:
+        - verbPath:
+            path: /numeric
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-numeric:1.0.0
+    - conditions:
+        - verbPath:
+            path: /strings
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-strings:1.0.0
+    - conditions:
+        - verbPath:
+            path: /headers
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-headers:1.0.0
+    - conditions:
+        - verbPath:
+            path: /resource/{id}
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-resource:1.0.0
+    - conditions:
+        - verbPath:
+            path: /nested
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-nested-outer:1.0.0

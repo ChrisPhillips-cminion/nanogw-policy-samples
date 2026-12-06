@@ -1,0 +1,44 @@
+kind: LuaScript
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-luascript-audit-enrich
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  source: |
+    -- Gateway pattern: enrich a request with audit facts and log one structured line.
+    -- Lua is the right tool here because JSONata cannot build a timestamp
+    -- (no $now/$millis) and cannot mutate the body in place.
+    local req = context:get_message('request')
+    local resp = context:create_message('response')
+
+    local body = req.body:read() or {}
+    if type(body) ~= 'table' then
+      body = { payload = body }
+    end
+
+    local correlation = req.headers:get('X-Correlation-Id')
+    if correlation == nil or correlation == '' then
+      correlation = context:get('correlationId') or 'unset'
+    end
+
+    -- os.date with the '!' prefix is UTC; Lua 5.1 has no %F/%T so spell it out.
+    local receivedAt = os.date('!%Y-%m-%dT%H:%M:%SZ')
+
+    body.gateway = {
+      receivedAt = receivedAt,
+      correlationId = correlation,
+      clientId = req.headers:get('X-Caller-Id'),
+      auditVersion = 1,
+    }
+
+    resp.body:write(body)
+    resp.headers:set('X-Gateway-Audit', 'v1')
+    context:set('auditedAt', receivedAt)
+
+    console.info('audit correlation=%s client=%s at=%s',
+      tostring(correlation), tostring(body.gateway.clientId), receivedAt)

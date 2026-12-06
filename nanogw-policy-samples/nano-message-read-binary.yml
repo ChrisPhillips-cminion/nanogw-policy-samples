@@ -1,0 +1,27 @@
+kind: LuaScript
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-message-read-binary
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  source: |
+    -- Gateway pattern: read an opaque (binary) message body.
+    -- `Parse(binary)` deliberately does not interpret the payload, so JSONata
+    -- cannot see it at all ($body() raises T0410 "Must be a string"); Lua gets a
+    -- Buffer object instead. `#buf` is the byte length and `buf:tostring()` the
+    -- contents - only call that when the payload really is text.
+    local req = context:get_message('request')
+    local resp = context:create_message('response')
+    
+    local buf = req.body:read()
+    
+    resp.body:write({
+      bodyType = 'binary',
+      bytes = #buf,
+      text = buf:tostring(),
+    })

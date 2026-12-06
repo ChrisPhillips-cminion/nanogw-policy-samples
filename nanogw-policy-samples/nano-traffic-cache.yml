@@ -1,0 +1,22 @@
+kind: Cache
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-traffic-cache
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  inputs:
+    - custom:
+        expression: "$relativeUrl('request')"
+  outputs:
+    - messageBody:
+        name: response
+  expire:
+    static:
+      seconds: 60
+  execute:
+    - $ref: nanogw-policy-samples:nano-traffic-set-cache-response:1.0.0

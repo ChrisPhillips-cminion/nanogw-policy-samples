@@ -1,0 +1,14 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch-set-unreachable-apple
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  messageBody:
+    messageName: response
+    value: '{"matched":"unreachable-apple","via":"case 2 of 2","condition":"value = apple -- never reached, case 1 matches first"}'

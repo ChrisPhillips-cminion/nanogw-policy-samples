@@ -1,0 +1,19 @@
+kind: RateLimitDef
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-ratelimit-def-refundable
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  max: 1
+  intervalLen: 1
+  intervalUnit: minute
+  extensions:
+    dp-nano-gateway:
+      apiVersion: api.ibm.com/v1
+      spec:
+        dynamicValue: $queryParameter('request', 'run')

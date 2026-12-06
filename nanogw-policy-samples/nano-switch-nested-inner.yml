@@ -1,0 +1,17 @@
+kind: Switch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch-nested-inner
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - condition: "$queryParameter('request','secondary') = 'x'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-inner-x:1.0.0
+  otherwise:
+    - $ref: nanogw-policy-samples:nano-switch-set-inner-other:1.0.0

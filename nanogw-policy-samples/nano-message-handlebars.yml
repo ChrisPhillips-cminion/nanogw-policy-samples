@@ -1,0 +1,17 @@
+kind: HandlebarsTemplate
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-message-handlebars
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  input:
+    - message: request
+  template: 'Order {{message.body.order.id}} for {{message.body.order.customer}} totals {{message.body.order.total}} ({{message.method}} {{message.uri}})'
+  destination:
+    messageBody:
+      message: response

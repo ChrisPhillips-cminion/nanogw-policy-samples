@@ -1,0 +1,44 @@
+kind: LuaScript
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-luascript-token-freshness
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  source: |
+    -- Gateway pattern: reject stale requests early with a real status code.
+    -- Lua has os.time(); the gateway's JSONata has no clock at all, and an early
+    -- `return` with a custom status is cleaner than a 500-class policy error.
+    local req = context:get_message('request')
+    local resp = context:create_message('response')
+    local body = req.body:read() or {}
+
+    local SKEW_SECONDS = 60
+    local expiresAt = tonumber(body.expiresAt)
+    local now = os.time()
+
+    if expiresAt == nil then
+      resp.status = 400
+      resp.headers:set('Content-Type', 'application/json')
+      resp.body:write({ error = 'expiresAt (epoch seconds) is required',
+                        code = 'MISSING_EXPIRY' })
+      return
+    end
+
+    if expiresAt < now - SKEW_SECONDS then
+      resp.status = 401
+      resp.headers:set('Content-Type', 'application/json')
+      resp.body:write({ error = 'request token has expired',
+                        code = 'TOKEN_EXPIRED',
+                        expiredSecondsAgo = now - expiresAt,
+                        allowedSkewSeconds = SKEW_SECONDS })
+      return
+    end
+
+    resp.body:write({ fresh = true,
+                      expiresInSeconds = expiresAt - now,
+                      allowedSkewSeconds = SKEW_SECONDS })

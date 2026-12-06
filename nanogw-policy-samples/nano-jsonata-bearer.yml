@@ -1,0 +1,24 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-jsonata-bearer
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  valueType: jsonata
+  messageBody:
+    messageName: response
+    value: |
+      $header('request', 'Authorization') . [
+        {
+          "scheme": $substringBefore($, ' '),
+          "isBearer": $contains($, 'Bearer '),
+          "tokenLength": $length($substringAfter($, 'Bearer ')),
+          "jwtHeaderSegment": $split($substringAfter($, 'Bearer '), '.')[0],
+          "jwtPayloadSegment": $split($substringAfter($, 'Bearer '), '.')[1]
+        }
+      ]

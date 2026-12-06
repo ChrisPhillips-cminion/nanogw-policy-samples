@@ -1,0 +1,15 @@
+kind: Block
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-flow-block-attack
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  header:
+    denyList:
+      - name: X-Attack
+        value: '1'

@@ -1,0 +1,21 @@
+kind: EnforceCircuitBreaker
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-resilience-circuit-breaker
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  preventHalfOpen: true
+  recoveryDuration: 10
+  breakConditions:
+    reportedFailures:
+      failureCount: 3
+      failureDuration: 30
+  execute:
+    - $ref: nanogw-policy-samples:nano-resilience-invoke-fail:1.0.0
+  fallbackExecute:
+    - $ref: nanogw-policy-samples:nano-resilience-throw-circuit-open:1.0.0

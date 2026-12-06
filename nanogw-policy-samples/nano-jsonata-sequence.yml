@@ -1,0 +1,18 @@
+kind: FreeFlowPolicySequence
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-jsonata-sequence
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  main:
+    - $ref: nanogw-policy-samples:nano-jsonata-extract-identity:1.0.0
+    - $ref: nanogw-policy-samples:nano-jsonata-authenticate:1.0.0
+    - $ref: nanogw-policy-samples:nano-jsonata-authorize:1.0.0
+    - $ref: nanogw-policy-samples:nano-jsonata-operation-switch:1.0.0
+  monitoring:
+    $ref: nanogw-policy-samples:nano-jsonata-telemetry:1.0.0

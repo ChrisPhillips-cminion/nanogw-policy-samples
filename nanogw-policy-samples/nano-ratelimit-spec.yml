@@ -1,0 +1,513 @@
+openapi: 3.0.3
+info:
+  title: "Nano Gateway RateLimit: windowed limits, keys, weights and refunds"
+  version: 1.0.0
+  contact:
+    name: Nano Gateway policy samples
+  description: |
+    # RateLimit on the Nano Gateway
+
+    `RateLimit` answers a question `CountLimit` cannot: *when does the count start
+    again?* A limit here is a window (`intervalLen` × `intervalUnit`), a cost
+    (`max`, or `weightExpr` per call), a key (`dynamicValue` on top of the
+    extracted identity) and a decision for the over-limit call (`exceedAction`).
+
+    ```text
+    request ──▶ RateLimit(consume)  ──▶ backend        window full?
+                 │ counter[identity + dynamicValue]     ├─ return429  (default)
+                 └── exceeded ─────────────────────────►├─ return500
+                                                        └─ continue  (shadow mode)
+    ```
+
+    | Operation | Pattern | Over the limit |
+    |---|---|---|
+    | `GET /rate/consume` | `consume` | `429` on the fourth call in a minute |
+    | `GET /rate/keyed` | `keyed` | `429` per tenant, not per plan |
+    | `GET /rate/weighted` | `weighted` | a call costs `X-Weight` units |
+    | `GET /rate/refundable` | `refundable` | `429` once the single unit is spent |
+    | `GET /rate/refund` | `refund` | `200`; does not refill another operation's bucket (defects/34) |
+    | `GET /rate/continue` | `continueAction` | counted, never refused |
+    | `GET /rate/return500` | `return500` | `500` on the second call in a minute |
+
+    ## Choosing the numbers
+
+    ```text
+    what am I protecting?
+    ├─ the backend's capacity
+    │    ├─ a cheap call             → max: N per interval
+    │    └─ an expensive call        → weightExpr: cost per call
+    ├─ fairness between tenants       → dynamicValue: $header('request','X-Tenant')
+    ├─ a shared budget across APIs    → rateLimitMap alias / gateway-wide ref
+    └─ a whole plan's traffic         → the plan-level limit (before the assembly)
+    ```
+
+    `max: 0` means unlimited, which is a useful way to ship the policy disabled
+    and switch it on with a redeploy of one CR.
+
+    ## The datastore
+
+    The counters live in the gateway's datastore, which is why every operation
+    here is verified on the cluster rather than in the offline harness: the local
+    runtime has no store, so it cannot answer `429` for a real reason
+    (`breakthrough/16`). What the harness *can* do is vet the CR shape before a
+    publish (`KEEP_DATABASE_ACTIONS=rateLimit ./local-run.py nano-ratelimit`), and
+    that is the step that matters - a wrong `RateLimit` shape fails the whole API
+    at deploy time, not just the operation.
+
+servers:
+  - url: /nano-ratelimit
+tags:
+  - name: ratelimit
+    description: Windowed rate limits
+paths:
+  /rate/consume:
+    get:
+      operationId: rateConsume
+      tags: [ratelimit]
+      summary: "RateLimit: three calls a minute, the fourth is a 429"
+      x-shot: 01-consume
+      x-shot-primes: 3
+      description: |
+        `RateLimit` is the windowed counter: a call costs one unit, the window
+        closes after `intervalLen` × `intervalUnit`, and the count starts again.
+        `target: ALL` (required by the policy schema) applies the limit to
+        every call; `{ specified: [...] }` would scope it instead.
+        
+        ```yaml
+        kind: RateLimit
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-ratelimit-consume
+        spec:
+          target: ALL
+          limits:
+            - limitDef:
+                name: quota
+                operation: consume
+                definition:
+                  max: 3
+                  intervalLen: 1
+                  intervalUnit: minute
+                  dynamicValue: $queryParameter('request', 'run')
+        ```
+        
+        The captured response is the fourth call: three calls passed through to
+        the backend, the fourth is answered by the gateway with `429` and the
+        backend never sees it (`test-ratelimit.sh` asserts all four). Unlike `CountLimit` (`nano-traffic`), this limit
+        **resets** - and unlike the plan-level limit, it can be attached to a
+        single operation.
+        
+        `dynamicValue` is appended to the limit key, which is otherwise the
+        extracted client identity: with it, the bucket is per `?run=` value;
+        without it, every subscriber of the plan shares one bucket. The sample
+        uses a caller-chosen value so the example can be replayed - in production
+        the honest keys are things the caller cannot pick, e.g.
+        `$header('request', 'X-Tenant')` for a tenant limit (next operation) or
+        nothing at all for a per-application limit.
+        
+        The counter lives in the gateway's datastore, not in the API: a redeploy
+        does not reset it, and the key is resolved **per operation** - two
+        operations with the same limit name and the same key do *not* share a
+        bucket, which is why the `consume`/`replenish` pair below does not work
+        across operations (`defects/34`).
+        
+        The refusal is the policy's own response, not the `500`/`429` of the
+        assembly: it carries no `Content-Type` and no `Retry-After`, and no
+        policy in the assembly can add them (`defects/36`).
+
+        Policies in the assembled order:
+
+        * `nano-ratelimit-consume.yml`
+        * `nano-ratelimit-invoke-consume.yml`
+
+      parameters:
+        - name: run
+          in: query
+          required: true
+          description: "bucket key suffix"
+          schema:
+            type: string
+          example: docs
+      responses:
+        '429':
+          description: |
+            The gateway refused the call: the window for this key is full.
+        '200':
+          description: |
+            The same operation while the window still has room.
+  /rate/keyed:
+    get:
+      operationId: rateKeyed
+      tags: [ratelimit]
+      summary: "RateLimit: one bucket per tenant, not one per plan"
+      x-shot: 02-keyed
+      x-shot-unique-query: [run]
+      x-shot-primes: 2
+      description: |
+        The same policy with the key taken from a header the caller sends:
+        
+        ```yaml
+        definition:
+          max: 2
+          intervalLen: 1
+          intervalUnit: minute
+          dynamicValue: $header('request', 'X-Tenant') & ':' & $queryParameter('request', 'run')
+        
+        ```
+        
+        `X-Tenant: acme` gets its own two calls a minute; `X-Tenant: globex` gets
+        two more, and exhausting one does not touch the other. The `& ':' &
+        $queryParameter(...)` tail is the sample's replayability device - without
+        it, "the second call in this minute" could only be captured once per
+        minute. A real tenant limit is the header alone. `test-ratelimit.sh`
+        asserts exactly that, because "per-tenant limits are actually per-tenant"
+        is the kind of thing that is assumed from the code review and disproved in
+        production.
+        
+        Two cautions that this shape invites:
+        
+        * **a missing header means one shared bucket.** Concatenation turns
+          `undefined` into the empty string, so every header-less caller on the same
+          `run` lands in one bucket (`":"`), whatever tenant they are - the matrix
+          asserts that, on purpose. If the header is optional in your API, key the
+          limit on the *identity* the security triple extracted
+          (`ExtractIdentity`, `nano-authz`) instead of on a header the caller may
+          omit;
+        * **a caller-chosen key is a denial-of-service tool.** A tenant name is
+          acceptable only because the tenant is authenticated by the security
+          triple before the assembly runs; a random query parameter is not. The
+          sample says `?run=` on purpose - it is a *test* key, not a design.
+
+        Policies in the assembled order:
+
+        * `nano-ratelimit-keyed.yml`
+        * `nano-ratelimit-invoke-keyed.yml`
+
+        Request headers: `-H 'X-Tenant: acme'`
+
+      parameters:
+        - name: run
+          in: query
+          required: true
+          description: "bucket key suffix"
+          schema:
+            type: string
+          example: docs
+      x-example-headers: {"X-Tenant": "acme"}
+      responses:
+        '429':
+          description: |
+            The gateway refused the call: the window for this key is full.
+        '200':
+          description: |
+            The same operation while the window still has room.
+  /rate/weighted:
+    get:
+      operationId: rateWeighted
+      tags: [ratelimit]
+      summary: "RateLimit: bill a call by what it costs (weightExpr)"
+      x-shot: 03-weighted
+      x-shot-unique-query: [run]
+      description: |
+        `weightExpr` makes the cost of a call a number the request itself
+        computes:
+        
+        ```yaml
+        definition:
+          max: 10
+          intervalLen: 1
+          intervalUnit: minute
+          weightExpr: $number($header('request', 'X-Weight'))
+          dynamicValue: $queryParameter('request', 'run')
+        ```
+        
+        A call with `X-Weight: 7` costs 7 of the 10 allowed in the window; the
+        matrix then spends 4 (refused, `429`), then 3 (accepted, exactly 10), then
+        anything else (refused until the window turns over). That sequence - and
+        not "a big weight is refused" - is the assertion, because it is what
+        proves the remaining count is arithmetic and not a boolean.
+        
+        `weightExpr` **must evaluate to a positive integer**. A string, a float, a
+        missing header (`undefined`) or a zero is a `500` - the runtime does not
+        fall back to a weight of 1 and does not tell the caller what was wrong
+        (`defects/35`). `$number` coerces the header; the fix for an optional
+        header is to require it (`Validate`, `nano-shape`) or to take the weight
+        from something the gateway already knows, not to hope for a default.
+        
+        Weighting is the difference between "one request" and "one unit of work":
+        a bulk endpoint can charge the number of records in the body
+        (`$count($body('request').records)`) while a cheap health check stays at 1,
+        and both can share one `max` that means something.
+
+        Policies in the assembled order:
+
+        * `nano-ratelimit-weighted.yml`
+        * `nano-ratelimit-invoke-weighted.yml`
+
+        Request headers: `-H 'X-Weight: 7'`
+
+      parameters:
+        - name: run
+          in: query
+          required: true
+          description: "bucket key suffix"
+          schema:
+            type: string
+          example: docs
+      x-example-headers: {"X-Weight": "7"}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly (the backend was reached).
+  /rate/refundable:
+    get:
+      operationId: rateRefundable
+      tags: [ratelimit]
+      summary: "RateLimit: consume a unit you can give back"
+      x-shot: 04-refund-consume
+      x-shot-unique-query: [run]
+      x-shot-primes: 1
+      description: |
+        The pair `consume` / `replenish` is meant to be a *reservation*: take the
+        unit before the work, give it back if the work did not happen.
+        
+        ```yaml
+        # nano-ratelimit-refundable.yml
+        target: ALL
+        limits:
+          - limitDef:
+              name: refundable
+              operation: consume
+              definition: { max: 1, intervalLen: 1, intervalUnit: minute,
+                            dynamicValue: $queryParameter('request', 'run') }
+        ```
+        
+        One unit per minute per `run` value: the first call is passed, the second
+        is refused with `429`. `nano-ratelimit-refund.yml` (next in the list)
+        declares the *same* limit name against the *same* definition with
+        `operation: replenish`.
+        
+        Read the next operation before you copy this: on this build the refund did
+        **not** restore this bucket (`defects/34`). The `max: 1`, the name and the
+        `$ref` are identical, and the consume here still answered `429` after the
+        refund had run - so the counter a `replenish` writes is not the counter a
+        `consume` in another operation reads. If you need a refund, put the
+        `consume` and the `replenish` in the same operation (consume before the
+        `Invoke`, replenish in its `Catch`) and verify the arithmetic on your
+        build; do not build a reservation out of two operations.
+        
+        The pattern the limit is *for* is still right - consume early so a flood
+        cannot start a thousand upstream calls, give the unit back when the work
+        failed - only the placement of the refund is contested.
+
+        Policies in the assembled order:
+
+        * `nano-ratelimit-refundable.yml`
+        * `nano-ratelimit-invoke-refundable.yml`
+
+      parameters:
+        - name: run
+          in: query
+          required: true
+          description: "bucket key suffix"
+          schema:
+            type: string
+          example: docs
+      responses:
+        '429':
+          description: |
+            The gateway refused the call: the window for this key is full.
+        '200':
+          description: |
+            The same operation while the window still has room.
+  /rate/refund:
+    get:
+      operationId: rateRefund
+      tags: [ratelimit]
+      summary: "RateLimit: replenish, and why the bucket is per operation"
+      x-shot: 05-refund-replenish
+      x-shot-unique-query: [run]
+      description: |
+        The other half of the reservation, and the measurement that matters:
+        
+        ```yaml
+        # nano-ratelimit-refund.yml
+        target: ALL
+        limits:
+          - limitDef:
+              name: refundable
+              operation: replenish
+              definition:
+                $ref: nano-ratelimit-def-refundable   # same definition as above
+        ```
+        
+        `replenish` adds the weight back to the counter **regardless of whether the
+        limit is exceeded**, so it is arithmetic, not a reset: two calls give two
+        units back, and there is no cap at `max`. If you want "the window is now
+        empty", that is `operation: update` (set the count) or a new key.
+        
+        What the matrix measured on one key (`?run=` fixed):
+        
+        | call | status |
+        |---|---|
+        | `GET /rate/refundable` | `200` (unit spent) |
+        | `GET /rate/refundable` | `429` (bucket empty) |
+        | `GET /rate/refund` | `200` (replenish ran) |
+        | `GET /rate/refundable` | `429` - **still empty** |
+        
+        The fourth line is the finding, not a typo: a refund issued from a
+        different operation leaves the consuming operation's bucket untouched
+        (`defects/34`). The `RateLimit` action resolves a per-operation counter, so
+        "same limit name + same `$ref` + same `dynamicValue`" is not enough to
+        share state across two operations. Asserted on purpose in
+        `test-ratelimit.sh`, so the day IBM changes it the matrix tells you.
+        
+        ## The shapes that were rejected before this worked
+        
+        * `RateLimitDef` holds the numbers; the action holds `limits[].limitDef`
+          with `name` + `operation` + `definition: {$ref: ...}`. Inlining `max` in
+          the action is not the shape (`defects/22`).
+        * `dynamicValue`, `weightExpr`, `exceedAction` and `intervalOffset` are only
+          kept inside `spec.extensions.dp-nano-gateway.spec` of the definition.
+          Top-level copies lint, publish and then do nothing.
+
+        Policies in the assembled order:
+
+        * `nano-ratelimit-refund.yml`
+        * `nano-ratelimit-invoke-refund.yml`
+
+      parameters:
+        - name: run
+          in: query
+          required: true
+          description: "bucket key suffix"
+          schema:
+            type: string
+          example: docs
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly (the backend was reached).
+  /rate/continue:
+    get:
+      operationId: rateContinueAction
+      tags: [ratelimit]
+      summary: "RateLimit: count the call, but do not refuse it (exceedAction)"
+      x-shot: 06-continue
+      x-shot-unique-query: [run]
+      description: |
+        `exceedAction` decides what an over-limit call *does*, and the default is
+        not the only useful answer:
+        
+        | `exceedAction` | status | when |
+        |---|---|---|
+        | `return429` (default) | `429` | the normal "you are being throttled" |
+        | `return500` | `500` | clients that retry on `429` but back off on `5xx` |
+        | `continue` | the operation's own status | shadow mode |
+        
+        ```yaml
+        definition:
+          max: 1
+          intervalLen: 1
+          intervalUnit: minute
+          exceedAction: continue
+          dynamicValue: $queryParameter('request', 'run')
+        ```
+        
+        With `continue` the counter still moves - the caller is still *counted* -
+        but the request proceeds and the response is whatever the rest of the
+        assembly produces. That is how you roll a limit out: measure the traffic
+        that would have been refused (`continue`), then flip it to `return429`
+        once the numbers look sane.
+        
+        The captured response is the echo backend's, i.e. the limit was exceeded
+        and the backend was called anyway. `test-ratelimit.sh` asserts that this
+        operation keeps answering `200` on a key where `/rate/consume` is already
+        returning `429` - same policy, same store, different decision.
+
+        Policies in the assembled order:
+
+        * `nano-ratelimit-continue.yml`
+        * `nano-ratelimit-invoke-continueAction.yml`
+
+      parameters:
+        - name: run
+          in: query
+          required: true
+          description: "bucket key suffix"
+          schema:
+            type: string
+          example: docs
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly (the backend was reached).
+  /rate/return500:
+    get:
+      operationId: rateReturn500
+      tags: [ratelimit]
+      summary: "RateLimit: return500 makes an over-limit call a server error"
+      x-shot: 07-return500
+      x-shot-unique-query: [run]
+      x-shot-primes: 1
+      description: |
+        The third `exceedAction`:
+        
+        ```yaml
+        definition:
+          max: 1
+          intervalLen: 1
+          intervalUnit: minute
+          exceedAction: return500
+          dynamicValue: $queryParameter('request', 'run')
+        ```
+        
+        The over-limit call is reported as `500 Internal Server Error`. It exists
+        because some clients only honour `Retry-After` / exponential backoff on
+        server errors, and because some gateways in front of this one turn a `429`
+        into a `502` - so the honest answer for "the client is over its limit but
+        I must not say 429" is a `5xx`.
+        
+        It is a *deliberate lie to the client*, and the cost is exactly what
+        `defects/32` describes: your own error-rate dashboards and your SLO
+        burn-rate alerts count it. Use it when a specific consumer forces you to,
+        and make the reason visible in the response headers or the log, not in the
+        status code.
+        
+        ## Not exercised here
+        
+        * **`operation: check`** - reads the remaining count and refuses without
+          consuming; the decision is only observable through a second policy in the
+          same assembly, which is better shown than captured.
+        * **`operation: update`** - sets the count directly (a manual reset).
+        * **`intervalOffset: -1`** - starts the window at an arbitrary offset so
+          that a fleet of gateways does not all reset at `:00`.
+        * **the plan-level limit** (`Plan.spec.extensions.dp-gateway.spec.withRateLimit`)
+          - a limit that belongs to the *product* rather than to an operation; it
+          is the right tool for "this plan may make 1000 calls an hour in total",
+          and it applies before any assembly runs.
+        * **`RateLimitRef` / `RateLimitAlias`** - `ref` points at a gateway-wide
+          definition, `alias` at a `rateLimitMap` entry in the plan, so several
+          APIs share one budget. Both are configuration of the gateway/plan, and
+          both are what you want once more than one API is involved.
+
+        Policies in the assembled order:
+
+        * `nano-ratelimit-return500.yml`
+        * `nano-ratelimit-invoke-return500.yml`
+
+      parameters:
+        - name: run
+          in: query
+          required: true
+          description: "bucket key suffix"
+          schema:
+            type: string
+          example: docs
+      responses:
+        '500':
+          description: |
+            The gateway refused the call: the window for this key is full.
+        '200':
+          description: |
+            The same operation while the window still has room.

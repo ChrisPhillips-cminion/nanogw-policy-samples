@@ -1,0 +1,51 @@
+kind: OperationSwitch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-invoke-operation-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - conditions:
+        - verbPath:
+            path: /basic
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-plain:1.0.0
+    - conditions:
+        - verbPath:
+            path: /verb
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-verb-switch:1.0.0
+    - conditions:
+        - verbPath:
+            path: /url-type
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-urltype-switch:1.0.0
+    - conditions:
+        - verbPath:
+            path: /http-version
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-version-switch:1.0.0
+    - conditions:
+        - verbPath:
+            path: /output-message
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-intermediate:1.0.0
+        - $ref: nanogw-policy-samples:nano-invoke-parse-result:1.0.0
+        - $ref: nanogw-policy-samples:nano-invoke-copy-result:1.0.0
+        - $ref: nanogw-policy-samples:nano-invoke-copy-result-content-type:1.0.0
+    - conditions:
+        - verbPath:
+            path: /status-exception
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-status-exception:1.0.0

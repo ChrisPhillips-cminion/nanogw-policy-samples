@@ -1,0 +1,19 @@
+kind: LuaScript
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-luascript-lua-error
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  source: |
+    -- Failure mode, documented on purpose: an uncaught Lua error inside a policy.
+    -- The caller never sees a Lua stack trace; it sees whatever the runtime maps a
+    -- script error to. Compare with $error() in JSONata and the `throw` policy.
+    local req = context:get_message('request')
+    local body = req.body:read() or {}
+
+    error('deliberate Lua error: amount=' .. tostring(body.amount))

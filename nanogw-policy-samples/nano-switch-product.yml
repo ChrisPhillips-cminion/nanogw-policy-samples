@@ -1,0 +1,28 @@
+kind: Product
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch-product
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  description: "Demonstrates the DataPower Nano Gateway switch policy with JSONata conditions on query parameters, path parameters and request headers, first-match-wins semantics, otherwise handling and nested switches."
+spec:
+  apis:
+    - $ref: nanogw-policy-samples:nano-switch:1.0.0
+  plans:
+    - $ref: nanogw-policy-samples:nano-switch-plan:1.0.0
+  extensions:
+    portal-config:
+      apiVersion: api.ibm.com/v1
+      spec:
+        visibility:
+          view:
+            type: public
+            orgs: []
+            enabled: true
+            tags: []
+          subscribe:
+            type: authenticated
+            orgs: []
+            enabled: true
+            tags: []

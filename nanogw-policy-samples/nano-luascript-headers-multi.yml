@@ -1,0 +1,39 @@
+kind: LuaScript
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-luascript-headers-multi
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  source: |
+    -- Gateway pattern: normalise repeated headers. curl sends `X-Tag: A` twice and
+    -- the Headers object exposes it as a table; JSONata's $header() returns only a
+    -- scalar, so multi-value handling belongs in Lua.
+    local req = context:get_message('request')
+    local resp = context:create_message('response')
+
+    local function trim(s)
+      return (s:gsub('^%s+', ''):gsub('%s+$', ''))
+    end
+
+    local raw = req.headers:get('X-Tag')
+    local tags = {}
+
+    if type(raw) == 'table' then
+      for _, value in ipairs(raw) do
+        table.insert(tags, string.lower(trim(tostring(value))))
+      end
+    elseif raw ~= nil then
+      for value in tostring(raw):gmatch('[^,]+') do
+        table.insert(tags, string.lower(trim(value)))
+      end
+    end
+
+    req.headers:set('X-Debug', nil)          -- nil deletes the header
+    req.headers:set('X-Tag-Count', tostring(#tags))
+    resp.headers:set('X-Tag', tags)          -- a table sets a multi-value header
+    resp.body:write({ tags = tags, count = #tags })

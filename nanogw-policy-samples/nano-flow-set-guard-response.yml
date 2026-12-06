@@ -1,0 +1,20 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-flow-set-guard-response
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  valueType: jsonata
+  messageBody:
+    messageName: response
+    value: |
+      {
+        "mode": $header('request', 'X-Mode'),
+        "guarded": $exists($header('request', 'X-Guard-Mode')),
+        "assemblies": "if condition true -> block executed"
+      }

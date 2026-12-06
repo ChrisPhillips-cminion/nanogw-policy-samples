@@ -1,0 +1,55 @@
+kind: OperationSwitch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-message-operation-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - conditions:
+        - verbPath:
+            path: /parse/json
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-message-parse-json:1.0.0
+        - $ref: nanogw-policy-samples:nano-message-set-parse-json-response:1.0.0
+    - conditions:
+        - verbPath:
+            path: /parse/detect
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-message-parse-detect:1.0.0
+        - $ref: nanogw-policy-samples:nano-message-set-parse-detect-response:1.0.0
+    - conditions:
+        - verbPath:
+            path: /parse/binary
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-message-parse-binary:1.0.0
+        - $ref: nanogw-policy-samples:nano-message-read-binary:1.0.0
+    - conditions:
+        - verbPath:
+            path: /set/method
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-message-set-method:1.0.0
+        - $ref: nanogw-policy-samples:nano-message-set-uri:1.0.0
+        - $ref: nanogw-policy-samples:nano-message-set-rewrite-response:1.0.0
+    - conditions:
+        - verbPath:
+            path: /set/literal
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-message-set-literal:1.0.0
+    - conditions:
+        - verbPath:
+            path: /handlebars/render
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-message-parse-json:1.0.0
+        - $ref: nanogw-policy-samples:nano-message-handlebars:1.0.0
+        - $ref: nanogw-policy-samples:nano-message-set-handlebars-header:1.0.0

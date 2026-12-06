@@ -1,0 +1,25 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-jsonata-decode
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  valueType: jsonata
+  messageBody:
+    messageName: response
+    value: |
+      $body('request') . [
+        {
+          "decoded": $base64decode(envelope),
+          "decodedLength": $length($base64decode(envelope)),
+          "reencoded": $base64encode($base64decode(envelope)),
+          "roundTrips": $base64encode($base64decode(envelope)) = envelope,
+          "contentType": $bodyType('request'),
+          "prefix": $substring($base64decode(envelope), 0, 7)
+        }
+      ]

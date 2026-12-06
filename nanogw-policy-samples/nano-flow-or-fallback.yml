@@ -1,0 +1,14 @@
+kind: Or
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-flow-or-fallback
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  options:
+    - - $ref: 'nanogw-policy-samples:nano-flow-throw-primary:1.0.0'
+    - - $ref: 'nanogw-policy-samples:nano-flow-set-fallback:1.0.0'

@@ -1,0 +1,20 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-message-set-parse-binary-response
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  valueType: jsonata
+  messageBody:
+    messageName: response
+    value: |
+      {
+        "kind": "binary",
+        "length": $length($body('request')),
+        "preview": $substring($body('request'), 0, 64)
+      }

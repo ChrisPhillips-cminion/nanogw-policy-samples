@@ -1,0 +1,20 @@
+kind: Switch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch-first-match
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - condition: "($queryParameter('request','value') = 'apple') or ($queryParameter('request','value') = 'banana')"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-fruit-basket:1.0.0
+    - condition: "$queryParameter('request','value') = 'apple'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-unreachable-apple:1.0.0
+  otherwise:
+    - $ref: nanogw-policy-samples:nano-switch-set-no-match:1.0.0

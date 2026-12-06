@@ -1,0 +1,427 @@
+openapi: 3.0.3
+info:
+  title: "Nano Gateway payload shaping: redact, remove, transform, validate"
+  version: 1.0.0
+  contact:
+    name: Nano Gateway policy samples
+  description: |
+    # Shaping the message: redact, remove, transform, validate
+
+    Five operations over the four policies that change a message *in place* or
+    enforce its contract. All of them run after `Parse` and before the policies
+    that make decisions, which is why they compose: a `Validate` that trims the
+    input, a `Redact` that hides it from the backend, a `Transform` that adds
+    what the backend needs.
+
+    | Policy | Mutates | Keeps shape | Takes |
+    |---|---|---|---|
+    | `Redact` | values -> `***` | yes | JSONata paths |
+    | `Remove` | deletes members | no | JSONata paths |
+    | `Transform` | headers, query params | n/a | JSONata expressions |
+    | `ValidateAPISpecification` | rejects the request | n/a | the OpenAPI schema |
+
+    | Operation | Pattern |
+    |---|---|
+    | `POST /redact/body` | mask fields in place, keep the document's shape |
+    | `POST /redact/headers` | Redact headers and query parameters in one policy |
+    | `POST /remove/body` | delete members so they never reach the backend |
+    | `POST /transform/header` | Transform a header with JSONata before the backend sees it |
+    | `POST /validate/request` | Validate the request against the API's own OpenAPI schema |
+
+servers:
+  - url: /nano-shape
+tags:
+  - name: shape
+    description: Payload shaping and validation
+paths:
+  /redact/body:
+    post:
+      operationId: shapeRedactBody
+      tags: [shape]
+      summary: "Redact: mask fields in place, keep the document's shape"
+      x-shot: 01-redact-body
+      description: |
+        `Redact` overwrites *values* and leaves the structure alone - the
+        difference from `Remove`, which deletes the members entirely:
+        
+        ```yaml
+        kind: Redact
+        spec:
+          message:
+            messageName: request
+            body:
+              captures:
+                jsonata:
+                  - $.customer.email
+                  - $.customer.phone
+        ```
+        
+        Every capture is a **JSONata path**, in a list, relative to the message
+        body - and the body has to be parsed first, so `Parse` runs before it.
+        Each matched value is replaced with `*****` (five asterisks, as a string,
+        so a redacted number becomes a string).
+        
+        The response is the redacted document itself: the caller-facing fields
+        are gone, the shape (`customer.email` still exists) is intact, and the
+        backend receives a document that will not fail a schema that requires
+        those members. That is the pattern for "log/mirror this request, but
+        never let an email address through".
+        
+        `Redact` also takes `headers`, `queryParameters`, `variable`,
+        `distributedVariable` and `telemetry` - all in the same policy, because
+        unlike `Set` its `spec` is not a `oneOf` (`POST /redact/headers`).
+
+        Policies in the assembled order:
+
+        * `nano-shape-parse-request.yml`
+        * `nano-shape-redact-body.yml`
+        * `nano-shape-echo-body.yml`
+
+        Request body:
+
+        ```json
+        {
+          "id": "CUST-77",
+          "name": "Ada Lovelace",
+          "customer": {
+            "email": "ada@example.com",
+            "phone": "+44 20 7946 0958"
+          },
+          "internal": {
+            "score": 812,
+            "segment": "gold"
+          },
+          "debug": {
+            "traceId": "abc-123"
+          },
+          "lines": [
+            {
+              "sku": "A-1",
+              "qty": 2
+            }
+          ]
+        }
+        ```
+
+        Request headers: `-H 'Authorization: Bearer secret-token' -H 'X-Tenant: acme'`
+
+      x-example-headers: {"Authorization": "Bearer secret-token", "X-Tenant": "acme"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"id": "CUST-77", "name": "Ada Lovelace", "customer": {"email": "ada@example.com", "phone": "+44 20 7946 0958"}, "internal": {"score": 812, "segment": "gold"}, "debug": {"traceId": "abc-123"}, "lines": [{"sku": "A-1", "qty": 2}]}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /redact/headers:
+    post:
+      operationId: shapeRedactHeaders
+      tags: [shape]
+      summary: "Redact headers and query parameters in one policy"
+      x-shot: 02-redact-headers
+      description: |
+        The same policy covers the *envelope*: `headers` and `queryParameters`
+        are lists of names, applied to `message.messageName`:
+        
+        ```yaml
+        kind: Redact
+        spec:
+          message:
+            messageName: request
+            headers: [Authorization]
+            queryParameters: [token]
+        ```
+        
+        Unlike `Set`, `Redact.spec` is **not** a `oneOf`, so one policy can carry
+        all of `message`, `variable`, `distributedVariable` and `telemetry` at
+        once. Here `message` carries the header *and* the query parameter.
+        
+        A query parameter is redacted the same way as a header, and the value
+        stays *present*: the header is there with a masked value, not deleted.
+        The query string shows the one difference - a masked query parameter is
+        **URL-encoded** (`*****` becomes `%2A%2A%2A%2A%2A`), so the value you log
+        from `$queryParameter` is not the value in the header case
+        ([`../defects/15`](../defects/15-header-collapse-and-query-encoding.md)). Call `POST /redact/headers`
+        without `?token=` to see `tokenPresent: false` - `$exists` distinguishes
+        "masked" from "never sent", which is exactly what you want in an audit
+        log.
+        
+        The captured response reads the envelope back with
+        `$header('request', 'Authorization')` and
+        `$queryParameter('request', 'token')`, i.e. what the *next* policy and
+        the backend would see. The capture also carries a JSONata table for the
+        redaction, since a redacted *value* is not `***` but `*****`:
+
+        Policies in the assembled order:
+
+        * `nano-shape-redact-envelope.yml`
+        * `nano-shape-read-envelope.yml`
+
+        Request body:
+
+        ```json
+        {
+          "note": "no body changes here"
+        }
+        ```
+
+        Request headers: `-H 'Authorization: Bearer secret-token' -H 'X-Tenant: acme'`
+
+      parameters:
+        - name: token
+          in: query
+          required: false
+          schema:
+            type: string
+          example: s3cr3t
+      x-example-headers: {"Authorization": "Bearer secret-token", "X-Tenant": "acme"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"note": "no body changes here"}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /remove/body:
+    post:
+      operationId: shapeRemoveBody
+      tags: [shape]
+      summary: "Remove: delete members so they never reach the backend"
+      x-shot: 03-remove-body
+      description: |
+        `Remove` is the sibling with the opposite contract: the members are
+        **deleted**, so a schema that requires them now fails:
+        
+        ```yaml
+        kind: Remove
+        spec:
+          message:
+            messageName: request
+            body:
+              captures:
+                jsonata:
+                  - $.internal
+                  - $.debug
+        ```
+        
+        The captured response has no `internal` and no `debug` key at all - the
+        document is smaller, not masked. Everything else (`headers`,
+        `queryParameters`, `variable`, `telemetry`) works exactly as it does for
+        `Redact`, and the two are the only policies in this project that mutate
+        a message **in place**: there is no output message, no `Set`, no
+        assembly variable involved.
+        
+        Which one to reach for:
+        
+        * `Redact` when the field must keep existing (a consumer validates the
+          schema, or a log parser expects the key);
+        * `Remove` when the field must not exist (a secret that must never be
+          persisted, a vendor extension that confuses a strict backend).
+        
+        Both are `Parse`-dependent, both take JSONata **paths** (`$`-rooted),
+        not expressions, and both fail the request with a policy error if the
+        path does not exist - they are not "try to remove".
+
+        Policies in the assembled order:
+
+        * `nano-shape-parse-request.yml`
+        * `nano-shape-remove-body.yml`
+        * `nano-shape-echo-body.yml`
+
+        Request body:
+
+        ```json
+        {
+          "id": "CUST-77",
+          "name": "Ada Lovelace",
+          "customer": {
+            "email": "ada@example.com",
+            "phone": "+44 20 7946 0958"
+          },
+          "internal": {
+            "score": 812,
+            "segment": "gold"
+          },
+          "debug": {
+            "traceId": "abc-123"
+          },
+          "lines": [
+            {
+              "sku": "A-1",
+              "qty": 2
+            }
+          ]
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"id": "CUST-77", "name": "Ada Lovelace", "customer": {"email": "ada@example.com", "phone": "+44 20 7946 0958"}, "internal": {"score": 812, "segment": "gold"}, "debug": {"traceId": "abc-123"}, "lines": [{"sku": "A-1", "qty": 2}]}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /transform/header:
+    post:
+      operationId: shapeTransformHeader
+      tags: [shape]
+      summary: "Transform a header with JSONata before the backend sees it"
+      x-shot: 04-transform-header
+      description: |
+        `Transform` is the *expression* version of `Set`: instead of assigning a
+        value, you declare a mapping from an expression to a target, and the
+        expression sees the message as it is at that point in the assembly:
+        
+        ```yaml
+        kind: Transform
+        spec:
+          messageHeader:
+            messageName: request
+            jsonataTransforms:
+              - headerNames: [X-Tenant]
+                transform: $uppercase($header('request', 'X-Tenant'))
+              - headerNames: [X-Request-Id]
+                transform: $uppercase($header('request', 'X-Request-Id'))
+        ```
+        
+        One `jsonataTransforms` entry per transform; `headerNames` is a list, so
+        several headers can share one expression.
+        
+        **A name that is not already on the message is silently ignored.** The
+        first draft of this policy also transformed a new `X-Tenant-Suffix`
+        header, and the response simply had no such header - no error, no log
+        line, and the published API behaves the same way
+        ([`../defects/21`](../defects/21-transform-header-cannot-add-headers.md)).
+        `Transform` is an in-place rewrite of existing headers, not a way to add
+        one; use `Set(messageHeader, action: add)` for that.
+        
+        **Headers work; message bodies do not.** `Transform.messageBody` accepts
+        the same `jsonataTransforms` shape and silently does nothing on this
+        runtime - that is [`../defects/12`](../defects/12-transform-messagebody-never-applied.md),
+        and the reason the response body in every operation here is built with
+        `Set(..., valueType: jsonata)` instead.
+        
+        `messageUriQuery` is the other working target:
+        `jsonataTransforms: [{queryNames: {names: [q], action: add|remove|replace}, transform: ...}]`
+        - but `Set(messageUri)` is simpler unless you are patching one parameter
+        and leaving the rest alone.
+
+        Policies in the assembled order:
+
+        * `nano-shape-transform-header.yml`
+        * `nano-shape-read-headers.yml`
+
+        Request body:
+
+        ```json
+        {
+          "orderId": "ORD-1001"
+        }
+        ```
+
+        Request headers: `-H 'X-Tenant: acme' -H 'X-Request-Id: req-9f2c41'`
+
+      x-example-headers: {"X-Tenant": "acme", "X-Request-Id": "req-9f2c41"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"orderId": "ORD-1001"}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /validate/request:
+    post:
+      operationId: shapeValidateRequest
+      tags: [shape]
+      summary: "Validate the request against the API's own OpenAPI schema"
+      x-shot: 05-validate-request
+      description: |
+        `ValidateAPISpecification` enforces the contract in the published
+        document, so a broken request never reaches a policy that has to defend
+        itself:
+        
+        ```yaml
+        kind: ValidateAPISpecification
+        apiVersion: api.ibm.com/v1
+        spec:
+          input: request
+          validate:
+            request:
+              schema:
+                validate: true
+        ```
+        
+        `validate` has four shapes, and only one of them is the "obvious" one:
+        
+        | shape | meaning |
+        |---|---|
+        | `request.schema.validate: true` | validate the request body against this API's OpenAPI request schema |
+        | `response.schema.validate: true` | same for the response body |
+        | `openApiSchemaRef: {schemaReference, failureStatusCode}` | validate against a schema reference, with your own failure code |
+        | `file: {$path, failureStatusCode}` | validate against a JSON schema file in a runtime module |
+        
+        The captured negative (`quantity: 0` with `minimum: 1` in the schema)
+        shows what a failure looks like: the request stops with the documented
+        status and a body naming the violated constraint, and none of the
+        assembly's later policies run. Add `failureStatusCode` when the caller
+        needs `422` rather than the default.
+        
+        Two practical notes: the policy validates against the **published**
+        schema, so a `schema` block added to the spec takes effect only after
+        the API is republished; and it validates *shape*, not business rules -
+        `quantity: 2` on an out-of-stock item still passes.
+
+        Policies in the assembled order:
+
+        * `nano-shape-parse-request.yml`
+        * `nano-shape-validate-request.yml`
+        * `nano-shape-set-validated.yml`
+
+        Request body:
+
+        ```json
+        {
+          "orderId": "ORD-1001",
+          "quantity": 2
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, quantity]
+              properties:
+                orderId:
+                  type: string
+                quantity:
+                  type: integer
+                  minimum: 1
+            example: {"orderId": "ORD-1001", "quantity": 2}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+        '400':
+          description: |
+            The request body did not match the OpenAPI request schema; the
+            response names the violated constraint (see the negative example
+            below).

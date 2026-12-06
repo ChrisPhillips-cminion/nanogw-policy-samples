@@ -1,0 +1,18 @@
+kind: RateLimit
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-ratelimit-return500
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  target: ALL
+  limits:
+    - limitDef:
+        name: hard-quota
+        operation: consume
+        definition:
+          $ref: nanogw-policy-samples:nano-ratelimit-def-return500:1.0.0

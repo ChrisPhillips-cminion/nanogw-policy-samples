@@ -1,0 +1,19 @@
+kind: Invoke
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-ratelimit-invoke-refundable
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  endpoint:
+    http:
+      target:
+        url: http://echo.pi-sample.svc.cluster.local/echo
+        urlType: plain
+        timeout: 10
+        version: HTTP/1.1
+      verb: GET

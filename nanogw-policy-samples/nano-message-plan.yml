@@ -1,0 +1,12 @@
+kind: Plan
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-message-plan
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  description: Default plan for the Nano Gateway message parsing and rewriting; unlimited quota.
+spec:
+  qos:
+    withQuota:
+      unlimited: {}

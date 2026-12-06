@@ -1,0 +1,28 @@
+kind: Product
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-flow-product
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  description: "Assembly control flow patterns: If, Throw, Return, Try/catch/finally, Or fallback and Block."
+spec:
+  apis:
+    - $ref: nanogw-policy-samples:nano-flow:1.0.0
+  plans:
+    - $ref: nanogw-policy-samples:nano-flow-plan:1.0.0
+  extensions:
+    portal-config:
+      apiVersion: api.ibm.com/v1
+      spec:
+        visibility:
+          view:
+            type: public
+            orgs: []
+            enabled: true
+            tags: []
+          subscribe:
+            type: authenticated
+            orgs: []
+            enabled: true
+            tags: []

@@ -1,0 +1,51 @@
+kind: LuaScript
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-luascript-text-normalise
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  source: |
+    -- Gateway pattern: clean up free text before it reaches the backend.
+    -- JSONata in this runtime has no $trim, $split or $replace, so whitespace
+    -- collapsing and comma-splitting are Lua jobs.
+    local req = context:get_message('request')
+    local resp = context:create_message('response')
+    local body = req.body:read() or {}
+
+    local function trim(s)
+      return (s:gsub('^%s+', ''):gsub('%s+$', ''))
+    end
+
+    local function collapse(s)
+      return trim(s:gsub('%s+', ' '))
+    end
+
+    local name = collapse(tostring(body.name or ''))
+    local tags = {}
+    for tag in tostring(body.tags or ''):gmatch('[^,]+') do
+      local t = trim(tag)
+      if t ~= '' then
+        table.insert(tags, string.lower(t))
+      end
+    end
+
+    local words = 0
+    if name ~= '' then
+      local _, spaces = name:gsub(' ', '')
+      words = spaces + 1
+    end
+
+    resp.body:write({
+      name = name,
+      nameLength = string.len(name),
+      wordCount = words,
+      email = string.lower(trim(tostring(body.email or ''))),
+      tags = tags,
+      tagCount = #tags,
+    })
+    resp.headers:set('X-Normalised', 'true')

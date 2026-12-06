@@ -1,0 +1,378 @@
+openapi: 3.0.3
+info:
+  title: "Nano Gateway resilience policies: load balancing, retry, circuit breaker"
+  version: 1.0.0
+  contact:
+    name: Nano Gateway policy samples
+  description: |
+    # Resilience policies on the Nano Gateway
+
+    Three policies for the failure path: spread the load, retry the transient
+    failure, and stop calling a backend that is down.
+
+    | Operation | Policy | Pattern |
+    |---|---|---|
+    | `GET /lb/round-robin` | `lbRoundRobin` | round robin across two identical backends |
+    | `GET /lb/weighted` | `lbWeighted` | weighted random (canary / heterogeneous pool) |
+    | `GET /circuit/breaker` | `circuitBreaker` | stop calling a backend that keeps failing |
+    | `GET /retry/flaky` | `retryFlaky` | turn one transient failure into a success |
+    | `GET /retry/exhausted` | `retryExhausted` | what the caller sees when every attempt fails |
+
+    ## The three policies on one page
+
+    ```text
+    request ──▶ Retry ────────────▶ LoadBalancer ──▶ endpoint pool
+                 │  (transient)        │
+                 │                     └─ suspendTimeout after a failure
+                 ▼
+              EnforceCircuitBreaker
+                 │  (persistent)
+                 └─ fallbackExecute → answer without the backend
+    ```
+
+    They compose, and the order matters: a `Retry` *outside* a circuit breaker
+    pays the retry cost on every request even while the circuit is open, while a
+    circuit breaker outside a `Retry` breaks on the first failure and never gets
+    to retry anything. There is no single right answer - but there is a wrong
+    one, which is putting both in the path without deciding which one owns the
+    retry budget.
+
+servers:
+  - url: /nano-resilience
+tags:
+  - name: resilience
+    description: Resilience policies
+paths:
+  /lb/round-robin:
+    get:
+      operationId: resilienceLbRoundRobin
+      tags: [resilience]
+      summary: "LoadBalancer: round robin across two identical backends"
+      x-shot: 01-lb-round-robin
+      x-needs-cluster: "LoadBalancer needs the gateway datastore (per-endpoint suspension state)"
+      x-shot-until: "\"instance\": \"echo-1\""
+      description: |
+        `LoadBalancer` is `Invoke` with a pool instead of a URL. The pool is
+        `roundRobinHttp.endpoints`, each endpoint is a full `Invoke` target
+        (`url`, `urlType`, `version`, `timeout`, `tlsClientProfile`, ...) plus
+        its own `suspendTimeout`:
+        
+        ```yaml
+        kind: LoadBalancer
+        spec:
+          input: request
+          output: response
+          roundRobinHttp:
+            verb: GET
+            endpoints:
+              - endpoint:
+                  name: echo-1
+                  url: http://echo.pi-sample.svc.cluster.local/instance
+                  urlType: plain
+                  version: HTTP/1.1
+                  timeout: 10
+                  persistentConnections: true
+                suspendTimeout: 60
+              - endpoint:
+                  name: echo-2
+                  url: http://echo2.pi-sample.svc.cluster.local/instance
+                  ...
+        ```
+        
+        (each endpoint needs a `name` - the publish validation rejects a pool
+        member without one; the name is what per-endpoint suspension state and
+        analytics are tracked against)
+        
+        Round robin is **sequential, not least-busy**: the first request goes to
+        the first endpoint, the second to the second, and after the last the
+        cycle starts again - the docs are explicit that endpoint health does not
+        influence the choice. Four calls in a row therefore look like `echo-1`,
+        `echo-2`, `echo-1`, `echo-2`, which is what the test matrix asserts (and
+        why the operation is worth *four* calls rather than one: a single call
+        cannot tell a load balancer from an invoke).
+        
+        Two things the pool does that `Invoke` does not:
+        
+        * `suspendTimeout` takes the endpoint out of rotation for N seconds after
+          a failure. The failure itself still reaches the caller - the load
+          balancer does not retry the next endpoint - but the next request skips
+          the suspended one. That is the difference from `Or` (`nano-flow`),
+          which tries the alternatives *inside* one request.
+        * `statusException` is not on the policy but on `roundRobinHttp`, so it
+          applies to the chosen endpoint's response. Without it a `500` from the
+          backend is a perfectly normal response body and no failure is
+          reported - which also means `suspendTimeout` never triggers.
+        
+        The response is the backend's own body; nothing is rewritten. Both
+        endpoints here answer `{"instance": "<pod>"}`, so the caller can tell
+        which one served the request - in a real pool you would normally not
+        want them to differ.
+
+        Policies in the assembled order:
+
+        * `nano-resilience-lb-round-robin.yml`
+
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /lb/weighted:
+    get:
+      operationId: resilienceLbWeighted
+      tags: [resilience]
+      summary: "LoadBalancer: weighted random (canary / heterogeneous pool)"
+      x-shot: 02-lb-weighted
+      x-needs-cluster: "LoadBalancer needs the gateway datastore (per-endpoint suspension state)"
+      x-shot-until: "\"instance\": \"echo-1\""
+      description: |
+        `weightedRandomHttp` is the same pool with a `weight` on each endpoint
+        and a **random** choice instead of a rotating one:
+        
+        ```yaml
+        kind: LoadBalancer
+        spec:
+          weightedRandomHttp:
+            verb: GET
+            endpoints:
+              - endpoint:
+                  name: echo-1
+                  url: http://echo.pi-sample.svc.cluster.local/instance
+                  ...
+                weight: 9
+              - endpoint:
+                  name: echo-2
+                  url: http://echo2.pi-sample.svc.cluster.local/instance
+                  ...
+                weight: 1
+        ```
+        
+        The weight is relative, not a percentage: 9 and 1 mean "nine calls to
+        `echo-1` for every one to `echo-2`", and 90/10 does the same thing. This
+        is the policy for a canary (`weight: 99` on the stable endpoint, `1` on
+        the new one) or for a pool where the members are not the same size.
+        
+        Which makes it untestable as a single call, and worth saying plainly:
+        the *only* assertions available are (a) every response comes from a
+        member of the pool, and (b) over enough calls the heavy endpoint wins.
+        A single response is one random draw and is not evidence of anything
+        on its own; the matrix makes 20 calls and counts. With 9:1,
+        seeing `echo-2` more than `echo-1` is a ~1-in-10^10 event, so the
+        assertion is stable without being a coin flip.
+        
+        Round robin vs weighted random, when to use which: round robin when the
+        members are interchangeable and you want strict ordering (and a
+        reproducible sequence - nice for debugging), weighted random when they
+        are not interchangeable or when you are deliberately splitting a
+        fraction of traffic. Both are per-gateway state, so the sequence is not
+        shared between gateway replicas.
+
+        Policies in the assembled order:
+
+        * `nano-resilience-lb-weighted.yml`
+
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /circuit/breaker:
+    get:
+      operationId: resilienceCircuitBreaker
+      tags: [resilience]
+      summary: "EnforceCircuitBreaker: stop calling a backend that keeps failing"
+      x-shot: 03-circuit-breaker
+      x-needs-cluster: "EnforceCircuitBreaker needs the gateway datastore (the rate-limit service holds the counters)"
+      x-shot-primes: 3
+      description: |
+        `EnforceCircuitBreaker` counts failures of an `execute` block and, when
+        the count crosses a threshold inside a rolling window, stops running
+        that block altogether and runs `fallbackExecute` instead:
+        
+        ```yaml
+        kind: EnforceCircuitBreaker
+        spec:
+          preventHalfOpen: true
+          recoveryDuration: 10
+          breakConditions:
+            reportedFailures:
+              failureCount: 3
+              failureDuration: 30
+          execute:
+            - $ref: 'nanogw-policy-samples:nano-resilience-invoke-fail:1.0.0'
+          fallbackExecute:
+            - $ref: 'nanogw-policy-samples:nano-resilience-throw-circuit-open:1.0.0'
+        ```
+        
+        Three `breakConditions` variants, and they are alternatives, not
+        additions: `reportedFailures` (this sample), `concurrency`
+        (`maxConcurrentRequests`), or `reportedFailuresAndConcurrency` (both).
+        "Failure" here means the `execute` block **raised** an error - a `500`
+        that your `Invoke` does not treat as an exception never reaches the
+        counter, which is why the `Invoke` behind this operation carries
+        `statusException: [{pattern: '500'}]`. This is the single most common way
+        to build a circuit breaker that never opens.
+        
+        The lifecycle is closed → open → (half open) → closed:
+        
+        | state | what the caller sees |
+        |---|---|
+        | closed | `execute` runs; failures are counted |
+        | open | `fallbackExecute` runs; the backend is not called at all |
+        | half open | with `preventHalfOpen: false`, once half of `recoveryDuration` has passed, ~50% of requests are let through |
+        | closed again | after `recoveryDuration` seconds |
+        
+        `recoveryDuration: 10` keeps the demo observable inside one test run,
+        but read it as a **floor, not a deadline**: the breaker state lives in
+        the gateway datastore and the open flag is re-evaluated on the
+        datastore's second buckets, so this operation was measured to start
+        calling the backend again *20 to 32 seconds* after opening, not 10
+        (`defects/31`). The test matrix therefore polls with a deadline instead
+        of sleeping `recoveryDuration` and hoping. In production the value is the
+        question "how long do I want to fail fast after an outage" - and
+        `preventHalfOpen: true` is the choice for "do not probe with live
+        traffic".
+        
+        The fallback is where the design happens. It should be *cheaper* than
+        the execute (that is the entire point of an open circuit) and it must
+        not depend on the thing that is broken: here it is a `Throw`, i.e. a
+        `503` generated by the gateway with no backend involved. A fallback that
+        itself invokes the sick backend is a circuit breaker that keeps hammering
+        it.
+
+        Policies in the assembled order:
+
+        * `nano-resilience-circuit-breaker.yml`
+
+      x-expect-status: 503
+      responses:
+        '503':
+          description: |
+            The fallback ran: the circuit is open and the backend was not
+            called.
+  /retry/flaky:
+    get:
+      operationId: resilienceRetryFlaky
+      tags: [resilience]
+      summary: "Retry: turn one transient failure into a success"
+      x-shot: 04-retry-flaky
+      x-shot-unique-query: ["key"]
+      description: |
+        `Retry` runs its `execute` block and, if that block raises one of the
+        configured `retryOn` errors, waits `delay` milliseconds and runs it
+        again - up to `maxRetries` times:
+        
+        ```yaml
+        kind: Retry
+        spec:
+          delay: 300
+          maxRetries: 2
+          retryOn:
+            - InternalError
+          execute:
+            - $ref: 'nanogw-policy-samples:nano-resilience-invoke-flaky:1.0.0'
+        ```
+        
+        The backend behind this operation fails **once per key** and then
+        succeeds (`/flaky?fail=1&key=<key>`), so the operation is a controlled
+        demonstration: attempt one gets a `500`, the runtime retries, attempt two
+        gets a `200`, and the caller never sees the failure. The response body is
+        the second attempt's, which is why it says `"call": 2` - that number is
+        the proof that a retry happened, and it is what makes this testable at
+        all. `key` is a query parameter here only to keep the demo repeatable:
+        each run uses its own counter, so a failure is always the *first* call.
+        
+        `retryOn` is a list of error types, and it is not "any error": the
+        complete set is the runtime's error enum - `ConnectionError`,
+        `TimeoutError`, `InternalError`, `CustomError`, `ValidateError`,
+        `ParseError`, `JsonataError`, `JsonataNoMatchError`, `LuaScriptError`,
+        `LimitExceededError`, `SqlInjectionFilterError`, `CorsRejectError`,
+        `NotFoundError`, `MethodNotAllowedError`, `UnauthorizedError`,
+        `ForbiddenError`, `BadRequestError`, `NotImplementedError`,
+        `RedirectsExceeded`, `CacheUnmetInputs`, `CacheUnmetOutputs`. Retrying
+        on `LuaScriptError` or on a `ValidateError` is almost always wrong: those
+        are deterministic and the second attempt will fail the same way, having
+        cost you `delay × maxRetries` milliseconds for nothing. Retry on
+        `ConnectionError`, `TimeoutError` and `InternalError`; everything else
+        is a contract failure, and the caller should hear about it immediately.
+        
+        A `500` is only an `InternalError` if the policy that made the call
+        raised it - the `Invoke` inside carries `statusException: [{pattern:
+        '500'}]`. Without that, the `500` is a response and `Retry` has nothing
+        to catch.
+        
+        Note there is no backoff: `delay` is a fixed sleep between attempts.
+        With `maxRetries: 2` and `delay: 300` the worst case adds 600 ms to the
+        request, and the matrix asserts the elapsed time so a lost retry is
+        visible. In a synchronous API, keep both numbers small.
+
+        Policies in the assembled order:
+
+        * `nano-resilience-retry-flaky.yml`
+
+      parameters:
+        - name: key
+          in: query
+          required: true
+          description: "names this client's failure counter on the backend"
+          schema:
+            type: string
+          example: retry-demo
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /retry/exhausted:
+    get:
+      operationId: resilienceRetryExhausted
+      tags: [resilience]
+      summary: "Retry: what the caller sees when every attempt fails"
+      x-shot: 05-retry-exhausted
+      description: |
+        The same policy against an endpoint that *always* fails
+        (`/fail`), which is the other half of the story: retries do not turn a
+        dead backend into a live one, they only hide a transient failure.
+        
+        ```yaml
+        kind: Retry
+        spec:
+          delay: 300
+          maxRetries: 2
+          retryOn: [InternalError, ConnectionError]
+          execute:
+            - $ref: 'nanogw-policy-samples:nano-resilience-invoke-fail:1.0.0'
+        ```
+        
+        With `maxRetries: 2` the runtime makes **three** attempts (the first try
+        plus two retries), sleeps `delay` between them, and then re-raises the
+        last error, so the caller gets the `InternalError` as a `500` with the
+        gateway's generic body - no retry count, no explanation. The matrix
+        asserts the elapsed time instead (>= `2 × delay`), because that is the
+        only externally visible evidence that anything was tried at all; the
+        gateway log is where the attempts show up.
+        
+        Two consequences worth designing around:
+        
+        * **The `500` is not the backend's.** It is the runtime's error body, so
+          a client that reads the backend's error payload will not find it.
+          If you need the original status and body, wrap the `Invoke` in a
+          `Try` inside `execute` and turn the failure into a `Throw` of your
+          own — but then the failure no longer counts as an error and `Retry`
+          stops retrying, which is the trade-off in one sentence.
+        * **Latency multiplies.** Every `Retry` in the path adds
+          `maxRetries × delay` to the worst case, and a plan-level timeout does
+          not know about it. Three attempts of a 10-second timeout plus 2 × 300 ms
+          is a 31-second request.
+        
+        For a permanently broken backend this is the wrong policy - that is what
+        `EnforceCircuitBreaker` is for, one operation up: retry a transient
+        failure, break the circuit on a persistent one, and never confuse the
+        two.
+
+        Policies in the assembled order:
+
+        * `nano-resilience-retry-exhausted.yml`
+
+      x-expect-status: 500
+      responses:
+        '500':
+          description: |
+            Every attempt failed; the runtime re-raised the last error.

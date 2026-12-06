@@ -1,0 +1,28 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-jsonata-facade
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  valueType: jsonata
+  messageBody:
+    messageName: response
+    value: |
+      {
+        "orderId": $substringAfter($body('request').order_id, 'ORD-'),
+        "customerName": $uppercase($body('request').customer_name),
+        "quantity": $number($body('request').qty),
+        "unitPrice": $number($body('request').unit_price),
+        "total": $number($body('request').qty) * $number($body('request').unit_price),
+        "totalWholeUnits": $floor($number($body('request').qty) * $number($body('request').unit_price)),
+        "currency": $uppercase($body('request').currency),
+        "isPaid": $body('request').status = 'paid',
+        "display": $string($number($body('request').qty)) & ' x '
+          & $string($number($body('request').unit_price)) & ' '
+          & $uppercase($body('request').currency)
+      }

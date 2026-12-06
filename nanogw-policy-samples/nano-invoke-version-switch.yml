@@ -1,0 +1,20 @@
+kind: Switch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-invoke-version-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - condition: "$queryParameter('request','version') = 'HTTP/1.0'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-version-10:1.0.0
+    - condition: "$queryParameter('request','version') = 'HTTP/2'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-version-20:1.0.0
+  otherwise:
+    - $ref: nanogw-policy-samples:nano-invoke-version-11:1.0.0

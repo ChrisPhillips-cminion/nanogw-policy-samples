@@ -1,0 +1,18 @@
+kind: API
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-authz
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  type: REST
+  description: "Worked SetAuthorization patterns for the DataPower Nano Gateway."
+spec:
+  api-spec:
+    $path: ./nano-authz-spec.yml
+  policy-sequence:
+    - $ref: nanogw-policy-samples:nano-authz-sequence:1.0.0
+  uriSchemes:
+    $ref: nanogw-policy-samples:nano-authz-uri:1.0.0
+  cors:
+    $ref: nanogw-policy-samples:nano-authz-cors:1.0.0

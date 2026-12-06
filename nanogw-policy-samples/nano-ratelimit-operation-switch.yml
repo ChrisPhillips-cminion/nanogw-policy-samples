@@ -1,0 +1,61 @@
+kind: OperationSwitch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-ratelimit-operation-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - conditions:
+        - verbPath:
+            path: /rate/consume
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-ratelimit-consume:1.0.0
+        - $ref: nanogw-policy-samples:nano-ratelimit-invoke-consume:1.0.0
+    - conditions:
+        - verbPath:
+            path: /rate/keyed
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-ratelimit-keyed:1.0.0
+        - $ref: nanogw-policy-samples:nano-ratelimit-invoke-keyed:1.0.0
+    - conditions:
+        - verbPath:
+            path: /rate/weighted
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-ratelimit-weighted:1.0.0
+        - $ref: nanogw-policy-samples:nano-ratelimit-invoke-weighted:1.0.0
+    - conditions:
+        - verbPath:
+            path: /rate/refundable
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-ratelimit-refundable:1.0.0
+        - $ref: nanogw-policy-samples:nano-ratelimit-invoke-refundable:1.0.0
+    - conditions:
+        - verbPath:
+            path: /rate/refund
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-ratelimit-refund:1.0.0
+        - $ref: nanogw-policy-samples:nano-ratelimit-invoke-refund:1.0.0
+    - conditions:
+        - verbPath:
+            path: /rate/continue
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-ratelimit-continue:1.0.0
+        - $ref: nanogw-policy-samples:nano-ratelimit-invoke-continueAction:1.0.0
+    - conditions:
+        - verbPath:
+            path: /rate/return500
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-ratelimit-return500:1.0.0
+        - $ref: nanogw-policy-samples:nano-ratelimit-invoke-return500:1.0.0

@@ -1,0 +1,18 @@
+kind: Redact
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-shape-redact-body
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  message:
+    messageName: request
+    body:
+      captures:
+        jsonata:
+          - $.customer.email
+          - $.customer.phone

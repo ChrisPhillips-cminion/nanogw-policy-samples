@@ -1,0 +1,28 @@
+kind: Product
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-message-product
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  description: "Parse and Set patterns: structured bodies, content-type detection, binary payloads, method/URI rewriting and Handlebars rendering."
+spec:
+  apis:
+    - $ref: nanogw-policy-samples:nano-message:1.0.0
+  plans:
+    - $ref: nanogw-policy-samples:nano-message-plan:1.0.0
+  extensions:
+    portal-config:
+      apiVersion: api.ibm.com/v1
+      spec:
+        visibility:
+          view:
+            type: public
+            orgs: []
+            enabled: true
+            tags: []
+          subscribe:
+            type: authenticated
+            orgs: []
+            enabled: true
+            tags: []

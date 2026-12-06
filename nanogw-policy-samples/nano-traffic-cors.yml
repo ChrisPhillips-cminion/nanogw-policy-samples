@@ -1,0 +1,25 @@
+kind: CORS
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-traffic-cors
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  rules:
+    - action: allow
+      originList:
+        - https://app.example.test
+      allowMethods: [GET, POST, OPTIONS]
+      allowHeaders: [Content-Type, X-Request-Id, X-Version]
+      exposeHeaders:
+        predefined: true
+        backend: true
+      maxAge: 600
+      allowCredentials: false
+    - action: deny
+      originList:
+        - https://evil.example.test

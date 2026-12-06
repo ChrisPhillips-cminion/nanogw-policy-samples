@@ -1,0 +1,20 @@
+kind: Switch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch-headers
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - condition: "$header('request','x-priority') = 'high'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-priority-high:1.0.0
+    - condition: "$exists($header('request','x-priority'))"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-priority-low:1.0.0
+  otherwise:
+    - $ref: nanogw-policy-samples:nano-switch-set-no-priority:1.0.0

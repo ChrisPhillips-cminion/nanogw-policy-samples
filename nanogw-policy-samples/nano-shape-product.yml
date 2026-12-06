@@ -1,0 +1,28 @@
+kind: Product
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-shape-product
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  description: "Redact, Remove, Transform and Validate: shaping what the next policy and the backend see."
+spec:
+  apis:
+    - $ref: nanogw-policy-samples:nano-shape:1.0.0
+  plans:
+    - $ref: nanogw-policy-samples:nano-shape-plan:1.0.0
+  extensions:
+    portal-config:
+      apiVersion: api.ibm.com/v1
+      spec:
+        visibility:
+          view:
+            type: public
+            orgs: []
+            enabled: true
+            tags: []
+          subscribe:
+            type: authenticated
+            orgs: []
+            enabled: true
+            tags: []

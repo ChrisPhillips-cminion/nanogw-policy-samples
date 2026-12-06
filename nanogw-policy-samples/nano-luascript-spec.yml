@@ -1,0 +1,1138 @@
+openapi: 3.0.3
+info:
+  title: Nano Gateway Lua Script gateway patterns
+  version: 1.0.0
+  contact:
+    name: Nano Gateway policy samples
+  description: |
+    # Lua Script gateway patterns for the DataPower Nano Gateway
+
+    Eight patterns that cover what a Lua policy is actually used for in an
+    assembly: enriching a request for audit, normalising messy text, parsing
+    semi-structured logs, clock-based admission checks, repeated headers,
+    synthesised responses, running another policy on demand, and the failure
+    mode of an uncaught script error.
+
+    Each one is a case where JSONata in this runtime cannot express the logic -
+    no clock, no `$trim`/`$split`, no loops, no log access, no mutable
+    documents. The companion catalogue
+    `../breakthrough/10-jsonata-is-a-rust-crate-subset.md` lists exactly what is
+    missing.
+
+    ## The important difference from JSONata
+
+    A bad JSONata expression stops the API's runtime pod from starting
+    (`503`, `CrashLoopBackOff`, `defects/09-unsupported-jsonata-function-crashloop.md`).
+    A bad Lua script does not. The runtime does not compile the script until the
+    operation is called, so:
+
+    * `apic lint`, `apic build` and `apic projects:publish` all pass;
+    * the pod stays `1/1 Running`;
+    * only the caller of that one operation sees a failure.
+
+    That makes "publish and see" useless for Lua, and it is why every script
+    here is executed offline first - on **both** Lua 5.1 and LuaJIT 2.1, the
+    engine the gateway embeds - against a mock of the documented policy API
+    (`context`, `message`, `headers`, `body`, `json`, `console`, `buffer`).
+    See `breakthrough/11-lua-safety-checklist.md` for the checklist and
+    `./vet-lua.py` for the harness.
+
+    ## The Lua surface this project uses
+
+    | Area | API | Notes |
+    |---|---|---|
+    | Assembly | `context:get/set`, `context:get_message`, `context:create_message`, `context:run_action` | variables are the only state that survives between policies |
+    | Message | `message.status`, `message.status_text`, `message.headers`, `message.body` | build a `response` message to answer without a backend |
+    | Headers | `headers:get(name)`, `headers:set(name, value)`, `headers[name]`, `headers.NAME` | repeated header read back as a table, written as a table; `nil` deletes |
+    | Body | `body:read()`, `body:write(value)` | `read()` throws unless a `parse` policy ran |
+    | JSON | `json.encode(value[, pretty])`, `json.decode(string)` | `pretty` is the only way to get formatted output |
+    | Log | `console.info/warn/error/debug`, `string.format` syntax | the gateway log, not the client |
+    | Standard library | Lua 5.1 core, LuaJIT `bit`, Lua 5.2 `string.pack`-era extras | no `io`, no `os.execute`, no `load`, no `require` |
+
+    ## Assembly shape
+
+    `main` is the security triple, then an `operation-switch` with one case per
+    operation. POST operations run `parse` (`documentType: json`) before the
+    script; GET operations read the live request. The `POST /action/run`
+    operation additionally ships `nano-luascript-set-trace.yml`, which is *not*
+    in any execute list - it is referenced only from the LuaScript `actions`
+    map, which is how a policy becomes a callable from a script.
+
+    ## Offline verification
+
+    `python3 generate-luascript.py --vet` executes all eight scripts with
+    `./vet-lua.py` and the resulting response documents are embedded below as
+    the `200`/`401` examples. That proves the *language* and the *policy API*
+    are right; the live captures prove the *gateway* is right.
+
+    | Operation | Pattern |
+    |---|---|
+    | `POST /audit/enrich` | stamp the body, log one structured line |
+    | `POST /text/normalise` | trim, collapse whitespace, split a CSV field |
+    | `POST /log/parse` | split into tokens and key/value fields |
+    | `POST /token/freshness` | Clock-based admission check with an early return and a 401 |
+    | `GET /headers/multi` | read a multi-value set, normalise, echo it back |
+    | `GET /response/pretty` | shaped document, custom headers, pretty JSON |
+    | `POST /action/run` | an `actions` map and context:run_action() |
+    | `POST /errors/lua-error` | an uncaught Lua error, documented on purpose |
+
+servers:
+  - url: /nano-luascript
+tags:
+  - name: lua
+    description: Lua Script gateway patterns
+paths:
+  /audit/enrich:
+    post:
+      operationId: auditEnrich
+      tags: [lua]
+      summary: "Audit enrichment: stamp the body, log one structured line"
+      x-shot: 01-audit-enrich
+      description: |
+        Every gateway ends up doing this: take the caller's document, add the
+        facts only the gateway knows (when it arrived, which consumer, which
+        correlation id), pass it on, and leave one log line behind.
+        
+        JSONata cannot do it. The runtime has no `$now`/`$millis`
+        (`breakthrough/10-jsonata-is-a-rust-crate-subset.md`), values it
+        produces are read-only in the expression, and there is no way to write
+        to the runtime log. Lua has `os.date`, mutable tables and `console`.
+        
+        ```lua
+        body.gateway = { receivedAt = os.date('!%Y-%m-%dT%H:%M:%SZ'), ... }
+        resp.body:write(body)
+        console.info('audit correlation=%s client=%s at=%s', ...)
+        ```
+        
+        Notes that cost time:
+        * the request body is only readable because a `parse` policy ran first;
+          `body:read()` on an unparsed message throws;
+        * `os.date('!...')` is UTC - Lua 5.1 has no `%F`/`%T`, so the format is
+          spelled out;
+        * `console.info` is `string.format`-style, and a `nil` argument aborts
+          the script, so `tostring()` the optional header values;
+        * the response message is built with `context:create_message('response')`
+          because writing to the request message alone does not produce a reply.
+
+        ```yaml
+        kind: LuaScript
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-luascript-audit-enrich
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          source: |
+            -- Gateway pattern: enrich a request with audit facts and log one structured line.
+            -- Lua is the right tool here because JSONata cannot build a timestamp
+            -- (no $now/$millis) and cannot mutate the body in place.
+            local req = context:get_message('request')
+            local resp = context:create_message('response')
+        
+            local body = req.body:read() or {}
+            if type(body) ~= 'table' then
+              body = { payload = body }
+            end
+        
+            local correlation = req.headers:get('X-Correlation-Id')
+            if correlation == nil or correlation == '' then
+              correlation = context:get('correlationId') or 'unset'
+            end
+        
+            -- os.date with the '!' prefix is UTC; Lua 5.1 has no %F/%T so spell it out.
+            local receivedAt = os.date('!%Y-%m-%dT%H:%M:%SZ')
+        
+            body.gateway = {
+              receivedAt = receivedAt,
+              correlationId = correlation,
+              clientId = req.headers:get('X-Caller-Id'),
+              auditVersion = 1,
+            }
+        
+            resp.body:write(body)
+            resp.headers:set('X-Gateway-Audit', 'v1')
+            context:set('auditedAt', receivedAt)
+        
+            console.info('audit correlation=%s client=%s at=%s',
+              tostring(correlation), tostring(body.gateway.clientId), receivedAt)
+        ```
+
+        The script itself (`lua/01-audit-enrich.lua`):
+
+        ```lua
+        -- Gateway pattern: enrich a request with audit facts and log one structured line.
+        -- Lua is the right tool here because JSONata cannot build a timestamp
+        -- (no $now/$millis) and cannot mutate the body in place.
+        local req = context:get_message('request')
+        local resp = context:create_message('response')
+        
+        local body = req.body:read() or {}
+        if type(body) ~= 'table' then
+          body = { payload = body }
+        end
+        
+        local correlation = req.headers:get('X-Correlation-Id')
+        if correlation == nil or correlation == '' then
+          correlation = context:get('correlationId') or 'unset'
+        end
+        
+        -- os.date with the '!' prefix is UTC; Lua 5.1 has no %F/%T so spell it out.
+        local receivedAt = os.date('!%Y-%m-%dT%H:%M:%SZ')
+        
+        body.gateway = {
+          receivedAt = receivedAt,
+          correlationId = correlation,
+          clientId = req.headers:get('X-Caller-Id'),
+          auditVersion = 1,
+        }
+        
+        resp.body:write(body)
+        resp.headers:set('X-Gateway-Audit', 'v1')
+        context:set('auditedAt', receivedAt)
+        
+        console.info('audit correlation=%s client=%s at=%s',
+          tostring(correlation), tostring(body.gateway.clientId), receivedAt)
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "orderId": "ORD-1001",
+          "amount": 42.5
+        }
+        ```
+
+        Request headers: `-H 'X-Correlation-Id: cid-42' -H 'X-Caller-Id: abc123'`
+
+      x-example-headers: {"X-Correlation-Id": "cid-42", "X-Caller-Id": "abc123"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"orderId": "ORD-1001", "amount": 42.5}
+      responses:
+        '200':
+          description: |
+            The response built by the Lua script.
+          content:
+            application/json:
+              example:
+                {
+                  "gateway": {
+                    "auditVersion": 1,
+                    "receivedAt": "2026-12-01T20:21:41Z",
+                    "correlationId": "cid-42",
+                    "clientId": "abc123"
+                  },
+                  "orderId": "ORD-1001",
+                  "amount": 42.5
+                }
+  /text/normalise:
+    post:
+      operationId: textNormalise
+      tags: [lua]
+      summary: "Free-text clean-up: trim, collapse whitespace, split a CSV field"
+      x-shot: 02-text-normalise
+      description: |
+        A user profile arrives from a legacy client: padded name, mixed-case
+        e-mail, a comma separated tag string with empty entries. Normalising it
+        in the gateway keeps every backend from re-implementing the same code.
+        
+        The JSONata subset in this runtime has no `$trim`, `$split`, `$join`,
+        `$filter` or `$reduce`, so the usual expression is not available. Lua
+        has `string.gsub`, `string.gmatch` and `table.insert`, which is exactly
+        the shape of this problem:
+        
+        ```lua
+        local function collapse(s) return trim(s:gsub('%s+', ' ')) end
+        for tag in tostring(body.tags):gmatch('[^,]+') do ... end
+        ```
+        
+        Two traps in this pattern:
+        
+        * `string.gsub` returns *two* values (string and substitution count).
+          `return (s:gsub(...))` in parentheses keeps only the first; without
+          them the function returns a string and a number, and the number
+          silently ends up in the caller's variable list.
+        * `#tags` is the array length only for a contiguous sequence - that is
+          what `table.insert` guarantees. Counting with `pairs()` on a
+          mixed-keys table is the usual off-by-one source.
+
+        ```yaml
+        kind: LuaScript
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-luascript-text-normalise
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          source: |
+            -- Gateway pattern: clean up free text before it reaches the backend.
+            -- JSONata in this runtime has no $trim, $split or $replace, so whitespace
+            -- collapsing and comma-splitting are Lua jobs.
+            local req = context:get_message('request')
+            local resp = context:create_message('response')
+            local body = req.body:read() or {}
+        
+            local function trim(s)
+              return (s:gsub('^%s+', ''):gsub('%s+$', ''))
+            end
+        
+            local function collapse(s)
+              return trim(s:gsub('%s+', ' '))
+            end
+        
+            local name = collapse(tostring(body.name or ''))
+            local tags = {}
+            for tag in tostring(body.tags or ''):gmatch('[^,]+') do
+              local t = trim(tag)
+              if t ~= '' then
+                table.insert(tags, string.lower(t))
+              end
+            end
+        
+            local words = 0
+            if name ~= '' then
+              local _, spaces = name:gsub(' ', '')
+              words = spaces + 1
+            end
+        
+            resp.body:write({
+              name = name,
+              nameLength = string.len(name),
+              wordCount = words,
+              email = string.lower(trim(tostring(body.email or ''))),
+              tags = tags,
+              tagCount = #tags,
+            })
+            resp.headers:set('X-Normalised', 'true')
+        ```
+
+        The script itself (`lua/02-text-normalise.lua`):
+
+        ```lua
+        -- Gateway pattern: clean up free text before it reaches the backend.
+        -- JSONata in this runtime has no $trim, $split or $replace, so whitespace
+        -- collapsing and comma-splitting are Lua jobs.
+        local req = context:get_message('request')
+        local resp = context:create_message('response')
+        local body = req.body:read() or {}
+        
+        local function trim(s)
+          return (s:gsub('^%s+', ''):gsub('%s+$', ''))
+        end
+        
+        local function collapse(s)
+          return trim(s:gsub('%s+', ' '))
+        end
+        
+        local name = collapse(tostring(body.name or ''))
+        local tags = {}
+        for tag in tostring(body.tags or ''):gmatch('[^,]+') do
+          local t = trim(tag)
+          if t ~= '' then
+            table.insert(tags, string.lower(t))
+          end
+        end
+        
+        local words = 0
+        if name ~= '' then
+          local _, spaces = name:gsub(' ', '')
+          words = spaces + 1
+        end
+        
+        resp.body:write({
+          name = name,
+          nameLength = string.len(name),
+          wordCount = words,
+          email = string.lower(trim(tostring(body.email or ''))),
+          tags = tags,
+          tagCount = #tags,
+        })
+        resp.headers:set('X-Normalised', 'true')
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "name": "  Ada   Lovelace ",
+          "email": " ADA@Example.COM ",
+          "tags": "a, b ,, c"
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"name": "  Ada   Lovelace ", "email": " ADA@Example.COM ", "tags": "a, b ,, c"}
+      responses:
+        '200':
+          description: |
+            The response built by the Lua script.
+          content:
+            application/json:
+              example:
+                {
+                  "name": "Ada Lovelace",
+                  "tags": [
+                    "a",
+                    "b",
+                    "c"
+                  ],
+                  "tagCount": 3,
+                  "nameLength": 12,
+                  "wordCount": 2,
+                  "email": "ada@example.com"
+                }
+  /log/parse:
+    post:
+      operationId: logParse
+      tags: [lua]
+      summary: "Semi-structured log line: split into tokens and key/value fields"
+      x-shot: 03-log-parse
+      description: |
+        Legacy services emit text logs. To index them you need the level, the
+        logger and the `key=value` tail as fields, with numbers as numbers.
+        
+        This is the clearest case of "JSONata cannot express it": the subset has
+        no `$split`, no capturing groups and no loops. Lua gives you
+        `string.gmatch` for the token stream, `string.match` with captures for
+        each pair, and `tonumber` for the type coercion:
+        
+        ```lua
+        for token in line:gmatch('%S+') do table.insert(tokens, token) end
+        local key, value = string.match(token, '^([%w_%.%-]+)=(.*)$')
+        parsed.fields[key] = tonumber(value) or value
+        ```
+        
+        `tonumber(value) or value` is the idiom worth remembering: `tonumber`
+        returns `nil` for non-numeric text, and `nil or x` is `x`. It keeps
+        `attempt=3` a number while `note=timeout` stays a string, without a
+        type test.
+
+        ```yaml
+        kind: LuaScript
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-luascript-log-parse
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          source: |
+            -- Gateway pattern: turn a semi-structured log line into JSON for the backend.
+            -- string.gmatch + tonumber are exactly what JSONata cannot do here (no $split,
+            -- no capturing groups, no key/value loop).
+            local req = context:get_message('request')
+            local resp = context:create_message('response')
+            local body = req.body:read() or {}
+            local line = tostring(body.line or '')
+        
+            local tokens = {}
+            for token in line:gmatch('%S+') do
+              table.insert(tokens, token)
+            end
+        
+            local parsed = {
+              timestamp = tokens[1],
+              level = tokens[2],
+              logger = tokens[3],
+              fields = {},
+            }
+        
+            for i = 4, #tokens do
+              local key, value = string.match(tokens[i], '^([%w_%.%-]+)=(.*)$')
+              if key then
+                parsed.fields[key] = tonumber(value) or value
+              else
+                parsed.fields['arg' .. (i - 3)] = tonumber(tokens[i]) or tokens[i]
+              end
+            end
+        
+            parsed.tokenCount = #tokens
+            parsed.fieldCount = 0
+            for _ in pairs(parsed.fields) do
+              parsed.fieldCount = parsed.fieldCount + 1
+            end
+        
+            resp.body:write(parsed)
+        ```
+
+        The script itself (`lua/03-log-parse.lua`):
+
+        ```lua
+        -- Gateway pattern: turn a semi-structured log line into JSON for the backend.
+        -- string.gmatch + tonumber are exactly what JSONata cannot do here (no $split,
+        -- no capturing groups, no key/value loop).
+        local req = context:get_message('request')
+        local resp = context:create_message('response')
+        local body = req.body:read() or {}
+        local line = tostring(body.line or '')
+        
+        local tokens = {}
+        for token in line:gmatch('%S+') do
+          table.insert(tokens, token)
+        end
+        
+        local parsed = {
+          timestamp = tokens[1],
+          level = tokens[2],
+          logger = tokens[3],
+          fields = {},
+        }
+        
+        for i = 4, #tokens do
+          local key, value = string.match(tokens[i], '^([%w_%.%-]+)=(.*)$')
+          if key then
+            parsed.fields[key] = tonumber(value) or value
+          else
+            parsed.fields['arg' .. (i - 3)] = tonumber(tokens[i]) or tokens[i]
+          end
+        end
+        
+        parsed.tokenCount = #tokens
+        parsed.fieldCount = 0
+        for _ in pairs(parsed.fields) do
+          parsed.fieldCount = parsed.fieldCount + 1
+        end
+        
+        resp.body:write(parsed)
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "line": "2026-12-01T19:00:00Z WARN payment.retry attempt=3 delay=1.5 note=timeout"
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"line": "2026-12-01T19:00:00Z WARN payment.retry attempt=3 delay=1.5 note=timeout"}
+      responses:
+        '200':
+          description: |
+            The response built by the Lua script.
+          content:
+            application/json:
+              example:
+                {
+                  "logger": "payment.retry",
+                  "fields": {
+                    "attempt": 3,
+                    "note": "timeout",
+                    "delay": 1.5
+                  },
+                  "tokenCount": 6,
+                  "level": "WARN",
+                  "fieldCount": 3,
+                  "timestamp": "2026-12-01T19:00:00Z"
+                }
+  /token/freshness:
+    post:
+      operationId: tokenFreshness
+      tags: [lua]
+      summary: "Clock-based admission check with an early return and a 401"
+      x-shot: 04-token-freshness
+      description: |
+        Reject stale requests before they reach the backend. The check needs a
+        clock, and the gateway's JSONata has none - so this is a Lua pattern by
+        elimination, and it doubles as the reference for *how a script returns
+        early*:
+        
+        ```lua
+        if expiresAt < now - SKEW_SECONDS then
+          resp.status = 401
+          resp.headers:set('Content-Type', 'application/json')
+          resp.body:write({ error = 'request token has expired', code = 'TOKEN_EXPIRED' })
+          return
+        end
+        ```
+        
+        A bare `return` at the top level of a policy script ends the script and
+        keeps whatever response message has been written so far. That is the
+        only way a Lua policy produces a 4xx - `error()` gives you a 500-class
+        failure, not a client error (see `POST /errors/lua-error`).
+        
+        The 60 second skew allowance is deliberate: request timestamps and
+        gateway clocks are never exactly aligned, and an admission check that
+        rejects on "one millisecond in the past" turns a clock blip into an
+        outage. The example uses `expiresAt = 4102444800` (2100-01-01) so the
+        documented curl keeps succeeding; `POST /token/freshness` with
+        `{"expiresAt": 1000000000}` shows the 401.
+
+        ```yaml
+        kind: LuaScript
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-luascript-token-freshness
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          source: |
+            -- Gateway pattern: reject stale requests early with a real status code.
+            -- Lua has os.time(); the gateway's JSONata has no clock at all, and an early
+            -- `return` with a custom status is cleaner than a 500-class policy error.
+            local req = context:get_message('request')
+            local resp = context:create_message('response')
+            local body = req.body:read() or {}
+        
+            local SKEW_SECONDS = 60
+            local expiresAt = tonumber(body.expiresAt)
+            local now = os.time()
+        
+            if expiresAt == nil then
+              resp.status = 400
+              resp.headers:set('Content-Type', 'application/json')
+              resp.body:write({ error = 'expiresAt (epoch seconds) is required',
+                                code = 'MISSING_EXPIRY' })
+              return
+            end
+        
+            if expiresAt < now - SKEW_SECONDS then
+              resp.status = 401
+              resp.headers:set('Content-Type', 'application/json')
+              resp.body:write({ error = 'request token has expired',
+                                code = 'TOKEN_EXPIRED',
+                                expiredSecondsAgo = now - expiresAt,
+                                allowedSkewSeconds = SKEW_SECONDS })
+              return
+            end
+        
+            resp.body:write({ fresh = true,
+                              expiresInSeconds = expiresAt - now,
+                              allowedSkewSeconds = SKEW_SECONDS })
+        ```
+
+        The script itself (`lua/04-token-freshness.lua`):
+
+        ```lua
+        -- Gateway pattern: reject stale requests early with a real status code.
+        -- Lua has os.time(); the gateway's JSONata has no clock at all, and an early
+        -- `return` with a custom status is cleaner than a 500-class policy error.
+        local req = context:get_message('request')
+        local resp = context:create_message('response')
+        local body = req.body:read() or {}
+        
+        local SKEW_SECONDS = 60
+        local expiresAt = tonumber(body.expiresAt)
+        local now = os.time()
+        
+        if expiresAt == nil then
+          resp.status = 400
+          resp.headers:set('Content-Type', 'application/json')
+          resp.body:write({ error = 'expiresAt (epoch seconds) is required',
+                            code = 'MISSING_EXPIRY' })
+          return
+        end
+        
+        if expiresAt < now - SKEW_SECONDS then
+          resp.status = 401
+          resp.headers:set('Content-Type', 'application/json')
+          resp.body:write({ error = 'request token has expired',
+                            code = 'TOKEN_EXPIRED',
+                            expiredSecondsAgo = now - expiresAt,
+                            allowedSkewSeconds = SKEW_SECONDS })
+          return
+        end
+        
+        resp.body:write({ fresh = true,
+                          expiresInSeconds = expiresAt - now,
+                          allowedSkewSeconds = SKEW_SECONDS })
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "expiresAt": 4102444800
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"expiresAt": 4102444800}
+      responses:
+        '200':
+          description: |
+            The response built by the Lua script.
+          content:
+            application/json:
+              example:
+                {
+                  "fresh": true,
+                  "allowedSkewSeconds": 60,
+                  "expiresInSeconds": 2306288299
+                }
+  /headers/multi:
+    get:
+      operationId: headersMulti
+      tags: [lua]
+      summary: "Repeated headers: read a multi-value set, normalise, echo it back"
+      x-shot: 05-headers-multi
+      description: |
+        Repeated header lines are **not** reliable: against this deployment,
+        `curl -H 'X-Tag: Alpha' -H 'X-Tag: beta'` arrives as a single value
+        (`Alpha`), because the edge proxy keeps the first line. What survives is
+        the RFC 7230 list form, `-H 'X-Tag: Alpha, beta'`, which is what the live
+        example sends. The script therefore handles both shapes - a table (if a
+        future deployment exposes repeats as a list) and a comma-separated
+        scalar - so the same code is correct either way:
+        
+        ```lua
+        local raw = req.headers:get('X-Tag')
+        if type(raw) == 'table' then
+          for _, value in ipairs(raw) do table.insert(tags, string.lower(trim(value))) end
+        elseif raw ~= nil then
+          for value in tostring(raw):gmatch('[^,]+') do table.insert(tags, string.lower(trim(value))) end
+        end
+        ```
+        
+        Writing a table back sets a repeated response header
+        (`resp.headers:set('X-Tag', tags)`), and `set(name, nil)` *removes* a
+        header - the documented way to strip an internal header before the
+        request leaves the gateway.
+        
+        This is also the operation that shows why `GET` examples matter: an
+        operation with no body needs no `parse` policy, and its policies run
+        straight off the live request.
+
+        ```yaml
+        kind: LuaScript
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-luascript-headers-multi
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          source: |
+            -- Gateway pattern: normalise repeated headers. curl sends `X-Tag: A` twice and
+            -- the Headers object exposes it as a table; JSONata's $header() returns only a
+            -- scalar, so multi-value handling belongs in Lua.
+            local req = context:get_message('request')
+            local resp = context:create_message('response')
+        
+            local function trim(s)
+              return (s:gsub('^%s+', ''):gsub('%s+$', ''))
+            end
+        
+            local raw = req.headers:get('X-Tag')
+            local tags = {}
+        
+            if type(raw) == 'table' then
+              for _, value in ipairs(raw) do
+                table.insert(tags, string.lower(trim(tostring(value))))
+              end
+            elseif raw ~= nil then
+              for value in tostring(raw):gmatch('[^,]+') do
+                table.insert(tags, string.lower(trim(value)))
+              end
+            end
+        
+            req.headers:set('X-Debug', nil)          -- nil deletes the header
+            req.headers:set('X-Tag-Count', tostring(#tags))
+            resp.headers:set('X-Tag', tags)          -- a table sets a multi-value header
+            resp.body:write({ tags = tags, count = #tags })
+        ```
+
+        The script itself (`lua/05-headers-multi.lua`):
+
+        ```lua
+        -- Gateway pattern: normalise repeated headers. curl sends `X-Tag: A` twice and
+        -- the Headers object exposes it as a table; JSONata's $header() returns only a
+        -- scalar, so multi-value handling belongs in Lua.
+        local req = context:get_message('request')
+        local resp = context:create_message('response')
+        
+        local function trim(s)
+          return (s:gsub('^%s+', ''):gsub('%s+$', ''))
+        end
+        
+        local raw = req.headers:get('X-Tag')
+        local tags = {}
+        
+        if type(raw) == 'table' then
+          for _, value in ipairs(raw) do
+            table.insert(tags, string.lower(trim(tostring(value))))
+          end
+        elseif raw ~= nil then
+          for value in tostring(raw):gmatch('[^,]+') do
+            table.insert(tags, string.lower(trim(value)))
+          end
+        end
+        
+        req.headers:set('X-Debug', nil)          -- nil deletes the header
+        req.headers:set('X-Tag-Count', tostring(#tags))
+        resp.headers:set('X-Tag', tags)          -- a table sets a multi-value header
+        resp.body:write({ tags = tags, count = #tags })
+        ```
+
+        Request headers: `-H 'X-Tag: Alpha,  beta '`
+
+      x-example-headers: {"X-Tag": "Alpha,  beta "}
+      responses:
+        '200':
+          description: |
+            The response built by the Lua script.
+          content:
+            application/json:
+              example:
+                {
+                  "count": 2,
+                  "tags": [
+                    "alpha",
+                    "beta"
+                  ]
+                }
+  /response/pretty:
+    get:
+      operationId: prettyResponse
+      tags: [lua]
+      summary: "Synthesised response: shaped document, custom headers, pretty JSON"
+      x-shot: 06-pretty-response
+      description: |
+        Not every operation needs a backend. Service metadata, health
+        enrichment, feature flags and migration shims are all "answer from the
+        gateway", and Lua is the only policy language here that can build a
+        nested document, format it and set headers in one place.
+        
+        ```lua
+        resp.status = 200
+        resp.headers:set('Content-Type', 'application/json')
+        resp.headers:set('X-Body-Source', 'lua-script-policy')
+        resp.body:write(json.encode(payload, true))
+        ```
+        
+        `json.encode(value, true)` pretty-prints. If you `body:write()` a Lua
+        table instead of a string the runtime serialises it compactly, so the
+        second argument is the only way to get the readable form shown in the
+        live capture.
+
+        ```yaml
+        kind: LuaScript
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-luascript-pretty-response
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          source: |
+            -- Gateway pattern: build a shaped response without a backend (service metadata,
+            -- health enrichment, feature flags) and pretty-print it for humans.
+            local resp = context:create_message('response')
+        
+            local payload = {
+              service = 'nano-luascript',
+              pattern = 'inline response from a Lua Script policy',
+              generatedAt = os.date('!%Y-%m-%dT%H:%M:%SZ'),
+              patterns = {
+                'audit enrichment',
+                'text normalisation',
+                'log parsing',
+                'token freshness',
+                'header normalisation',
+              },
+            }
+            payload.patternCount = #payload.patterns
+        
+            resp.status = 200
+            resp.headers:set('Content-Type', 'application/json')
+            resp.headers:set('X-Body-Source', 'lua-script-policy')
+            resp.body:write(json.encode(payload, true))
+        ```
+
+        The script itself (`lua/06-pretty-response.lua`):
+
+        ```lua
+        -- Gateway pattern: build a shaped response without a backend (service metadata,
+        -- health enrichment, feature flags) and pretty-print it for humans.
+        local resp = context:create_message('response')
+        
+        local payload = {
+          service = 'nano-luascript',
+          pattern = 'inline response from a Lua Script policy',
+          generatedAt = os.date('!%Y-%m-%dT%H:%M:%SZ'),
+          patterns = {
+            'audit enrichment',
+            'text normalisation',
+            'log parsing',
+            'token freshness',
+            'header normalisation',
+          },
+        }
+        payload.patternCount = #payload.patterns
+        
+        resp.status = 200
+        resp.headers:set('Content-Type', 'application/json')
+        resp.headers:set('X-Body-Source', 'lua-script-policy')
+        resp.body:write(json.encode(payload, true))
+        ```
+
+      responses:
+        '200':
+          description: |
+            The response built by the Lua script.
+          content:
+            application/json:
+              example:
+                {
+                  "patterns": [
+                    "audit enrichment",
+                    "text normalisation",
+                    "log parsing",
+                    "token freshness",
+                    "header normalisation"
+                  ],
+                  "pattern": "inline response from a Lua Script policy",
+                  "service": "nano-luascript",
+                  "generatedAt": "2026-12-01T20:21:41Z",
+                  "patternCount": 5
+                }
+  /action/run:
+    post:
+      operationId: actionRun
+      tags: [lua]
+      summary: "Run another policy on demand: an `actions` map and context:run_action()"
+      x-shot: 07-action-run
+      description: |
+        The `LuaScript` policy has an `actions` map: named references to other
+        policies in the project. `context:run_action(name)` executes one at that
+        point in the script, which is how you reuse a `set`/`invoke`/`transform`
+        policy without duplicating it in the assembly.
+        
+        Here the referenced `set` policy writes a fresh `X-Trace-Id` onto the
+        request using `$gtid()` - a JSONata policy driven from Lua - and the
+        script proves it ran by echoing the header back:
+        
+        ```lua
+        context:run_action('set-trace-header')
+        resp.body:write({ traceHeader = req.headers:get('X-Trace-Id'), ... })
+        ```
+        
+        The action policy is *not* in the operation's `execute` list; it exists
+        only as a file in the project plus the `actions` entry. That is the
+        supported way to package a reusable policy for scripting, and it is why
+        the response contains a value the caller never sent.
+
+        ```yaml
+        # project file, not in any execute list:
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-luascript-set-trace
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          messageHeader:
+            messageName: request
+            action: set
+            headerName: X-Trace-Id
+            value: $gtid()
+        
+        kind: LuaScript
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-luascript-action-run
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          source: |
+            -- Gateway pattern: a Lua script is part of an assembly, not a sandbox. This
+            -- policy declares an `actions` map and calls context:run_action() to execute
+            -- another policy on demand, then proves it happened by reading what that
+            -- policy wrote (a fresh X-Trace-Id generated by $gtid()).
+            local req = context:get_message('request')
+            local resp = context:create_message('response')
+        
+            context:run_action('set-trace-header')
+        
+            resp.body:write({
+              traceHeader = req.headers:get('X-Trace-Id'),
+              tenantHeader = req.headers:get('X-Tenant'),
+              actionRan = true,
+            })
+          actions:
+            set-trace-header:
+              $ref: nanogw-policy-samples:nano-luascript-set-trace:1.0.0
+        ```
+
+        The script itself (`lua/07-action-run.lua`):
+
+        ```lua
+        -- Gateway pattern: a Lua script is part of an assembly, not a sandbox. This
+        -- policy declares an `actions` map and calls context:run_action() to execute
+        -- another policy on demand, then proves it happened by reading what that
+        -- policy wrote (a fresh X-Trace-Id generated by $gtid()).
+        local req = context:get_message('request')
+        local resp = context:create_message('response')
+        
+        context:run_action('set-trace-header')
+        
+        resp.body:write({
+          traceHeader = req.headers:get('X-Trace-Id'),
+          tenantHeader = req.headers:get('X-Tenant'),
+          actionRan = true,
+        })
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "note": "run the set policy"
+        }
+        ```
+
+        Request headers: `-H 'X-Tenant: acme'`
+
+      x-example-headers: {"X-Tenant": "acme"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"note": "run the set policy"}
+      responses:
+        '200':
+          description: |
+            The response built by the Lua script.
+          content:
+            application/json:
+              example:
+                {
+                  "actionRan": true,
+                  "tenantHeader": "acme"
+                }
+  /errors/lua-error:
+    post:
+      operationId: luaError
+      tags: [lua]
+      summary: "Failure mode: an uncaught Lua error, documented on purpose"
+      x-shot: 08-lua-error
+      description: |
+        This operation is here so the failure is documented instead of
+        discovered in production. The script calls `error()` with a message
+        containing request data:
+        
+        ```lua
+        error('deliberate Lua error: amount=' .. tostring(body.amount))
+        ```
+        
+        Two things are worth knowing before you rely on it:
+        
+        * the caller never sees the Lua message - the runtime maps a script
+          error to its generic policy failure, so log-and-debug means
+          `console.error` *before* the failing statement, not after;
+        * unlike the `throw` policy, `error()` gives no control over status or
+          body. For a business-level rejection use the early-return pattern in
+          `POST /token/freshness`, or a `throw` policy.
+        
+        This is the single most useful negative test in the set: it is the only
+        place the project pins down what a *runtime* Lua failure looks like from
+        the outside.
+
+        ```yaml
+        kind: LuaScript
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-luascript-lua-error
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          source: |
+            -- Failure mode, documented on purpose: an uncaught Lua error inside a policy.
+            -- The caller never sees a Lua stack trace; it sees whatever the runtime maps a
+            -- script error to. Compare with $error() in JSONata and the `throw` policy.
+            local req = context:get_message('request')
+            local body = req.body:read() or {}
+        
+            error('deliberate Lua error: amount=' .. tostring(body.amount))
+        ```
+
+        The script itself (`lua/08-lua-error.lua`):
+
+        ```lua
+        -- Failure mode, documented on purpose: an uncaught Lua error inside a policy.
+        -- The caller never sees a Lua stack trace; it sees whatever the runtime maps a
+        -- script error to. Compare with $error() in JSONata and the `throw` policy.
+        local req = context:get_message('request')
+        local body = req.body:read() or {}
+        
+        error('deliberate Lua error: amount=' .. tostring(body.amount))
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "amount": -5
+        }
+        ```
+
+      x-expect-status: 500
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"amount": -5}
+      responses:
+        '500':
+          description: |
+            What an uncaught Lua `error()` looks like to the caller. The Lua
+            message is not returned; only the gateway's generic policy failure
+            is. The live capture above is the authoritative record.

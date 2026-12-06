@@ -1,0 +1,32 @@
+kind: LoadBalancer
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-resilience-lb-round-robin
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  input: request
+  output: response
+  roundRobinHttp:
+    verb: GET
+    endpoints:
+      - endpoint:
+          name: echo-1
+          url: http://echo.pi-sample.svc.cluster.local/instance
+          urlType: plain
+          version: HTTP/1.1
+          timeout: 10
+          persistentConnections: true
+        suspendTimeout: 60
+      - endpoint:
+          name: echo-2
+          url: http://echo2.pi-sample.svc.cluster.local/instance
+          urlType: plain
+          version: HTTP/1.1
+          timeout: 10
+          persistentConnections: true
+        suspendTimeout: 60

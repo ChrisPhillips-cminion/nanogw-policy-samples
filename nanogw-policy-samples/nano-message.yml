@@ -1,0 +1,18 @@
+kind: API
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-message
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  type: REST
+  description: "Worked Parse, Set and Handlebars patterns for the DataPower Nano Gateway, including what the runtime cannot parse (XML)."
+spec:
+  api-spec:
+    $path: ./nano-message-spec.yml
+  policy-sequence:
+    - $ref: nanogw-policy-samples:nano-message-sequence:1.0.0
+  uriSchemes:
+    $ref: nanogw-policy-samples:nano-message-uri:1.0.0
+  cors:
+    $ref: nanogw-policy-samples:nano-message-cors:1.0.0

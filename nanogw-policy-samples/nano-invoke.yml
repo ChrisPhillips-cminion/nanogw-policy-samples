@@ -1,0 +1,18 @@
+kind: API
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-invoke
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  type: REST
+  description: "Demonstrates the DataPower Nano Gateway invoke policy. Each operation exercises a different documented invoke option."
+spec:
+  api-spec:
+    $path: ./nano-invoke-spec.yml
+  policy-sequence:
+    - $ref: nanogw-policy-samples:nano-invoke-sequence:1.0.0
+  uriSchemes:
+    $ref: nanogw-policy-samples:nano-invoke-uri:1.0.0
+  cors:
+    $ref: nanogw-policy-samples:nano-invoke-cors:1.0.0

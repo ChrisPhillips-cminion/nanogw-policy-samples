@@ -1,0 +1,990 @@
+openapi: 3.0.3
+info:
+  title: Nano Gateway JSONata gateway patterns
+  version: 1.0.0
+  contact:
+    name: Nano Gateway policy samples
+  description: |
+    # JSONata gateway patterns for the DataPower Nano Gateway
+
+    Eleven patterns that cover most of what JSONata is used for in an assembly:
+    correlation IDs, consumer identity, bearer-token inspection, facade
+    mapping, business rules, query normalisation, tenant routing, base64
+    envelopes, assembly state, custom errors, and the no-match failure mode.
+
+    Every expression here is restricted to the functions this runtime actually
+    implements. That set is **much smaller** than
+    [docs.jsonata.org](https://docs.jsonata.org/overview.html), and an
+    expression that uses a missing function does not fail at request time - it
+    stops the API's runtime from starting at all (`503 Connection error`,
+    pod in `CrashLoopBackOff`, `[T1006] Unrecognized Function <name>`). The
+    full story is in `breakthrough/10-jsonata-is-a-rust-crate-subset.md` and
+    `defects/09-unsupported-jsonata-function-crashloop.md`.
+
+    ## Supported functions
+
+    | Family | Functions |
+    |---|---|
+    | String | `$string` `$length` `$substring` `$substringBefore` `$substringAfter` `$uppercase` `$lowercase` `$contains` |
+    | Encoding | `$base64encode` `$base64decode` |
+    | Numeric | `$number` `$floor` `$min` `$max` |
+    | Boolean | `$boolean` `$not` `$exists` |
+    | Error | `$error` |
+    | Assembly context | `$body` `$bodyType` `$header` `$headers` `$httpMethod` `$path` `$pathParameter` `$pathParameters` `$queryParameter` `$queryParameters` `$relativeUrl` `$statusCode` `$statusMessage` `$requestProperty` `$variable` `$gtid` `$tid` `$telemetry` |
+
+    ## Not available (the common surprises)
+
+    `$trim` `$split` `$join` `$replace` `$pad` `$match` `$map` `$filter`
+    `$reduce` `$sort` `$distinct` `$append` `$reverse` `$count` `$sum`
+    `$average` `$round` `$abs` `$power` `$sqrt` `$formatNumber` `$keys`
+    `$lookup` `$merge` `$spread` `$each` `$sift` `$type` `$now` `$millis`.
+
+    ## Not available: grammar
+
+    The runtime does not implement three constructs that
+    [docs.jsonata.org](https://docs.jsonata.org/overview.html) presents as core
+    language, and — unlike an unknown function — they fail as `Invalid Token`
+    at parse time:
+
+    | Construct | Example | Use instead |
+    |---|---|---|
+    | ternary | `cond ? a : b` | `switch` policy with `cases` / `otherwise` |
+    | lambda / higher-order | `$map(a, function($x){$x})` | one expression per element, or Lua |
+    | block / assignment | `($x := 1; $x + 1)` | a `set` policy variable, or Lua |
+
+    Practical consequences: no higher-order functions (per-element logic
+    belongs in Lua), no date/time functions (use `$gtid()`/`$tid()`, or
+    `os.time` in Lua), no string trimming/splitting (use `$substring*`), and
+    conditional values are always a policy decision. Numbers above i64
+    (9,223,372,036,854,775,807) are rejected at parse time too.
+
+    Two checks keep this honest, because neither `apic lint` nor publish
+    validates expression content:
+
+    * `check-jsonata.py` — static whitelist of functions plus the three banned
+      grammar constructs, run before lint.
+    * `vet-jsonata-runtime.py` — compiles every expression with the real
+      `dpn-runtime` binary (copied out of a running pod), offline, in about a
+      second, and reports the runtime's own parse error.
+
+    ## Assembly shape
+
+    The `main` sequence is the security triple, then an `operation-switch`
+    with one case per operation. Each case executes only its own policies, so
+    a pattern can be read (and copied) in isolation. POST operations run
+    `parse` (documentType `json`) before the expression; GET operations read
+    the live request with the context functions and need no parsing.
+
+    ## How the response document is produced
+
+    Every operation ends with one `Set` policy:
+
+    ```yaml
+    kind: Set
+    spec:
+      valueType: jsonata
+      messageBody:
+        messageName: response
+        value: |
+          { "correlationId": $variable('correlationId') }
+    ```
+
+    `Set` with `valueType: jsonata` creates the response message *and*
+    serialises the expression result into it, so no `invoke` backend is
+    needed. The presence of `valueType` is what makes the difference: without
+    it the same policy stores the literal text of the expression
+    (`defects/13-set-valuetype-nesting.md`).
+
+    The `Transform` policy looks like the more obvious home for this and is
+    **not usable here**: a `messageBody` transform is only applied when the
+    target message already exists, and supplying `capture` silently produces
+    no body at all (`defects/12-transform-messagebody-never-applied.md`). One
+    consequence is worth memorising because it changes how every expression is
+    written:
+
+    > An expression is evaluated against **its own message**, not the request.
+    > Request data is only reachable through the explicit context functions -
+    > `$body('request')`, `$header('request', ...)`, `$queryParameter(...)` -
+    > never through a bare field name.
+
+    So `orderId` in an expression that writes to the response is `null`,
+    while `$body('request').orderId` is the field the caller sent. Every
+    expression in this document follows that rule.
+
+    ## Offline verification (semantics)
+
+    Three gates run before anything is published:
+
+    * `check-jsonata.py` — function whitelist and banned grammar (above).
+    * `vet-jsonata-runtime.py` — compiles each expression with the real
+      `dpn-runtime` (above).
+    * `local-run.py nano-jsonata` — builds the API configuration from the
+      generated YAML, injects it into a locally running `dpn-runtime` and calls
+      every operation over HTTP. This is what catches wrong function arguments,
+      wrong message names and wrong evaluation context in seconds instead of a
+      three-minute publish cycle (`breakthrough/11-local-runtime-harness.md`).
+
+    `python3 generate-jsonata.py --vet` additionally evaluates every expression
+    against [jsonata-js](https://github.com/jsonata-js/jsonata) to precompute
+    the `200` examples below; the live captures prove the *gateway* agrees.
+
+    | Operation | Pattern |
+    |---|---|
+    | `POST /correlation` | reuse the caller's X-Correlation-Id or mint one with $gtid() |
+    | `GET /identity` | consumer identity, plan and client address from $telemetry and $requestProperty |
+    | `POST /auth/bearer` | strip the scheme with $substringAfter and isolate JWT segments |
+    | `POST /facade/order` | rename fields, coerce types and build a partner contract |
+    | `POST /rule/pricing` | clamp a quantity with $min/$max and round money with $floor |
+    | `GET /search` | coerce, clamp and canonicalise query parameters |
+    | `GET /tenant/{tenant}/config` | derive a routing key and a region from the path template |
+    | `POST /payload/decode` | decode with $base64decode and prove the round trip |
+    | `POST /state/pass` | a Set policy stores a variable, a later expression reads it with $variable |
+    | `POST /errors/policy` | raise a policy error with $error when a guard fails |
+    | `POST /errors/no-match` | a bare path that selects nothing raises JsonataNoMatchError |
+
+servers:
+  - url: /nano-jsonata
+tags:
+  - name: jsonata
+    description: JSONata gateway patterns
+paths:
+  /correlation:
+    post:
+      operationId: jsonataCorrelationId
+      tags: [jsonata]
+      summary: "Correlation IDs: reuse the caller's X-Correlation-Id or mint one with $gtid()"
+      x-shot: 01-correlation
+      description: |
+        The first job of any gateway: give every request an identity so logs,
+                traces and downstream services can be joined up. The caller may supply
+                one in `X-Correlation-Id`; otherwise the gateway mints one.
+        
+                This is where JSONata hits its most important limitation on this
+                runtime: **there is no ternary operator and no `if` in the expression
+                language**. `$header(...) ? $header(...) : $gtid()` is a parse error -
+                `apic lint` accepts it, then the runtime refuses to load the whole API
+                (`Invalid Token`, `CrashLoopBackOff`, `503`). Conditional *values* are
+                therefore a policy decision, and the policy for the job is `switch`:
+        
+                ```yaml
+                kind: Switch
+                spec:
+                  cases:
+                    - condition: $exists($header('request', 'X-Correlation-Id'))
+                      execute:
+                        - $ref: '{{ref:nano-jsonata-set-correlation}}'
+                  otherwise:
+                    - $ref: '{{ref:nano-jsonata-set-correlation-fallback}}'
+                ```
+        
+                Both branches store the result in the same assembly variable, so the
+                document that follows is branch-agnostic: it just reads
+                `$variable('correlationId')`. `$gtid()` is the gateway's global
+                transaction ID - the same value that appears in the access log and in
+                telemetry - while `$tid()` is the per-transaction ID.
+
+        ```yaml
+        kind: Switch
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-switch-correlation
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          cases:
+            - condition: $exists($header('request', 'X-Correlation-Id'))
+              execute:
+                - $ref: nanogw-policy-samples:nano-jsonata-set-correlation:1.0.0
+          otherwise:
+            - $ref: nanogw-policy-samples:nano-jsonata-set-correlation-fallback:1.0.0
+        
+        # then, in a later policy:
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-set-correlation-fallback
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          variable:
+            name: correlationId
+            value: $gtid()
+        
+        # then, in a later policy:
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-correlation
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          messageBody:
+            messageName: response
+            value: |
+              {
+                "correlationId": $variable('correlationId'),
+                "transactionId": $tid(),
+                "method": $httpMethod('request'),
+                "path": $path(),
+                "route": $relativeUrl('request'),
+                "bodyType": $bodyType('request'),
+                "orderId": $body('request').orderId
+              }
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "orderId": "ORD-1001",
+          "action": "ship"
+        }
+        ```
+
+      x-example-headers: {"X-Correlation-Id": "caller-supplied-42"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"orderId": "ORD-1001", "action": "ship"}
+      responses:
+        '200':
+          description: |
+            The JSON document built by the JSONata expression.
+  /identity:
+    get:
+      operationId: jsonataIdentity
+      tags: [jsonata]
+      summary: "Who am I: consumer identity, plan and client address from $telemetry and $requestProperty"
+      x-shot: 02-identity
+      description: |
+        Every gateway call already knows who is calling: the API key in
+                `X-IBM-Client-Id` was validated by the security triple
+                (`extract-identity` -> `authenticate` -> `authorize`) before this
+                operation ran, and the resolved consumer, app, plan and catalog are
+                exposed through `$telemetry`.
+        
+                This operation is the standard debugging aid for a published API: hit
+                it with your own credentials and you see exactly which app, plan and
+                catalog the gateway thinks you are on.
+        
+                `$requestProperty` exposes read-only connection facts; `client_addr` is
+                the address the gateway sees (the router's address when the request
+                came through the OpenShift route), while `immediate_client_ip` is the
+                hop that opened the TCP connection.
+        
+                Notice that a GET needs no `parse` policy: the context functions read
+                the live request directly.
+
+        ```yaml
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-identity
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          messageBody:
+            messageName: response
+            value: |
+              {
+                "clientId": $telemetry('client_id'),
+                "appName": $telemetry('app_name'),
+                "planName": $telemetry('plan_name'),
+                "apiName": $telemetry('api_name'),
+                "catalogName": $telemetry('catalog_name'),
+                "clientAddr": $requestProperty('client_addr'),
+                "host": $header('request', 'Host'),
+                "userAgent": $header('request', 'User-Agent'),
+                "queryParameters": $queryParameters('request')
+              }
+        ```
+
+      x-needs-auth: true
+      responses:
+        '200':
+          description: |
+            The JSON document built by the JSONata expression.
+  /auth/bearer:
+    post:
+      operationId: jsonataBearerInspection
+      tags: [jsonata]
+      summary: "Bearer tokens: strip the scheme with $substringAfter and isolate JWT segments"
+      x-shot: 03-bearer
+      description: |
+        A header-parsing pattern that comes up in almost every API: read the
+                `Authorization` header, check the scheme, and isolate pieces of a
+                bearer token.
+        
+                The gateway has no `$split`, so JWT segments are isolated with
+                `$substringAfter`/`$substringBefore`: `a.b.c` -> take everything after
+                the first `.`, then everything before the next `.`. That returns the
+                base64url-encoded payload segment, which you can decode with
+                `$base64decode` (see `POST /payload/decode`).
+        
+                **This is inspection, not validation.** JSONata in the gateway cannot
+                verify an RSA/EC signature; use the `validate` policy (JSON Web Token
+                validation) or an `invoke` to an auth service for that. Decoding a
+                token without verifying it is safe only for logging and routing hints,
+                never for authorisation decisions.
+        
+                Base64url uses `-` and `_` where standard base64 uses `+` and `/`, and
+                it usually drops `=` padding, so a direct `$base64decode` of a JWT
+                segment is a debugging convenience rather than a correctness tool.
+
+        ```yaml
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-bearer
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          messageBody:
+            messageName: response
+            value: |
+              {
+                "scheme": $substringBefore($header('request', 'Authorization'), ' '),
+                "isBearer": $contains($header('request', 'Authorization'), 'Bearer '),
+                "tokenLength": $length($substringAfter($header('request', 'Authorization'), 'Bearer ')),
+                "jwtHeaderSegment": $substringBefore(
+                  $substringAfter($header('request', 'Authorization'), 'Bearer '), '.'),
+                "jwtPayloadSegment": $substringBefore(
+                  $substringAfter($substringAfter($header('request', 'Authorization'), 'Bearer '), '.'),
+                  '.')
+              }
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "note": "inspect, do not trust: this is not signature validation"
+        }
+        ```
+
+      x-example-headers: {"Authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZGEifQ.sig"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"note": "inspect, do not trust: this is not signature validation"}
+      responses:
+        '200':
+          description: |
+            The JSON document built by the JSONata expression.
+  /facade/order:
+    post:
+      operationId: jsonataFacadeMapping
+      tags: [jsonata]
+      summary: "Facade mapping: rename fields, coerce types and build a partner contract"
+      x-shot: 04-facade
+      description: |
+        The facade pattern: a legacy upstream speaks `snake_case` and sends
+                numbers as strings; a partner contract requires `camelCase` and real
+                JSON numbers. Doing this in the gateway keeps both sides unchanged.
+        
+                * `$number('3')` is how you coerce, and it is the *only* numeric
+                  coercion available.
+                * `$string(x)` is the inverse, and `&` (not `+`) concatenates.
+                * `status = 'paid'` compares and yields a real JSON boolean.
+                * `$floor` truncates; there is no `$round` in this runtime, so rounding
+                  to a currency precision has to be `$floor(x * 100 + 0.5) / 100`.
+        
+                Every field is read through `$body('request').<name>`, so a missing
+                field simply omits that property instead of failing. Reading a path into
+                a document that does not exist is what fails (see
+                `POST /errors/no-match`).
+
+        ```yaml
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-facade
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          messageBody:
+            messageName: response
+            value: |
+              {
+                "orderId": $substringAfter($body('request').order_id, 'ORD-'),
+                "customerName": $uppercase($body('request').customer_name),
+                "quantity": $number($body('request').qty),
+                "unitPrice": $number($body('request').unit_price),
+                "total": $number($body('request').qty) * $number($body('request').unit_price),
+                "totalWholeUnits": $floor($number($body('request').qty) * $number($body('request').unit_price)),
+                "currency": $uppercase($body('request').currency),
+                "isPaid": $body('request').status = 'paid',
+                "display": $string($number($body('request').qty)) & ' x '
+                  & $string($number($body('request').unit_price)) & ' '
+                  & $uppercase($body('request').currency)
+              }
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "order_id": "ORD-1001",
+          "customer_name": "ada lovelace",
+          "qty": "3",
+          "unit_price": "12.50",
+          "currency": "usd",
+          "status": "paid"
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"order_id": "ORD-1001", "customer_name": "ada lovelace", "qty": "3", "unit_price": "12.50", "currency": "usd", "status": "paid"}
+      responses:
+        '200':
+          description: |
+            The JSON document built by the JSONata expression.
+  /rule/pricing:
+    post:
+      operationId: jsonataPricingRule
+      tags: [jsonata]
+      summary: "Business rule: clamp a quantity with $min/$max and round money with $floor"
+      x-shot: 05-pricing
+      description: |
+        A pricing rule expressed as one expression: clamp the order quantity into
+                `1..100` and price it, rounding to cents.
+        
+                `$min` and `$max` take an **array**, not two arguments -
+                `$max([$min([qty, 100]), 1])` is the idiom. (They are absent from the
+                KC supported-functions page even though the runtime implements them;
+                see `breakthrough/10-jsonata-is-a-rust-crate-subset.md`.)
+        
+                Two real limitations are visible in this example:
+        
+                * No block/assignment syntax (`$x := ...; ...` is a parse error), so a
+                  value used four times must be written four times - or the policy
+                  moves to Lua. That trade-off is the main reason both sample APIs
+                  exist.
+                * No conditional operator, so a *segment-dependent* discount cannot be
+                  expressed here at all: put `switch` cases on the segment (as
+                  `POST /correlation` does for headers) and store the rate in a
+                  variable, or use `$min`/`$max` clamps like the ones above.
+        
+                Rounding is `$floor(x * 100 + 0.5) / 100`; `$floor(9.999)` shows the
+                truncation that the trick compensates for.
+
+        ```yaml
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-pricing
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          messageBody:
+            messageName: response
+            value: |
+              {
+                "requestedQty": $number($body('request').qty),
+                "effectiveQty": $max([$min([$number($body('request').qty), 100]), 1]),
+                "clamped": $max([$min([$number($body('request').qty), 100]), 1]) != $number($body('request').qty),
+                "segment": $uppercase($body('request').segment),
+                "gross": $max([$min([$number($body('request').qty), 100]), 1]) * $number($body('request').unitPrice),
+                "grossRounded": $floor($max([$min([$number($body('request').qty), 100]), 1])
+                  * $number($body('request').unitPrice) * 100 + 0.5) / 100,
+                "floorExample": $floor(9.999)
+              }
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "qty": 250,
+          "unitPrice": 9.99,
+          "segment": "gold"
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"qty": 250, "unitPrice": 9.99, "segment": "gold"}
+      responses:
+        '200':
+          description: |
+            The JSON document built by the JSONata expression.
+  /search:
+    get:
+      operationId: jsonataSearchNormalisation
+      tags: [jsonata]
+      summary: "Query normalisation: coerce, clamp and canonicalise query parameters"
+      x-shot: 06-search
+      description: |
+        Query strings arrive as text and are always hostile: missing, empty,
+                out of range, or `true`/`false` where a boolean is wanted. Normalise
+                once, here, instead of in every backend.
+        
+                * `$number(...)` coerces, `$min`/`$max` clamp (`limit=500` becomes 50).
+                * `$boolean('true')` applies JSONata truthiness to a string - note that
+                  `$boolean('false')` is also `true` (a non-empty string), so validate
+                  enumerated flags explicitly when it matters.
+                * `page` is **not supplied** in this request, and the response simply
+                  omits the property: a missing value is *nothing*, and JSONata
+                  object construction drops nothing. Compare `hasPage: false`. The
+                  default value for a missing parameter therefore belongs to a `switch`
+                  case or a `set` policy, not to a ternary - there is none.
+                * `q` is lowercased but **not trimmed** (there is no `$trim`) and it
+                  arrives **exactly as sent**: `$queryParameter` does not URL-decode, so
+                  `q=Mixed%20Case` yields `mixed%20case`. Percent-decoding needs
+                  `$queryParameter` on a decoded value or the work done in Lua.
+
+        ```yaml
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-search
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          messageBody:
+            messageName: response
+            value: |
+              {
+                "q": $lowercase($queryParameter('request', 'q')),
+                "qLength": $length($queryParameter('request', 'q')),
+                "limit": $max([$min([$number($queryParameter('request', 'limit')), 50]), 1]),
+                "exact": $boolean($queryParameter('request', 'exact')),
+                "page": $number($queryParameter('request', 'page')),
+                "hasPage": $exists($queryParameter('request', 'page')),
+                "pageSuppliedAs": $queryParameter('request', 'page'),
+                "queryParameters": $queryParameters('request')
+              }
+        ```
+
+        Query string: `?q=Ada Lovelace&limit=500&exact=true`
+
+      parameters:
+        - {"name": "q", "in": "query", "required": false, "schema": {"type": "string"}, "example": "Ada Lovelace"}
+        - {"name": "limit", "in": "query", "required": false, "schema": {"type": "string"}, "example": "500"}
+        - {"name": "exact", "in": "query", "required": false, "schema": {"type": "string"}, "example": "true"}
+      responses:
+        '200':
+          description: |
+            The JSON document built by the JSONata expression.
+  /tenant/{tenant}/config:
+    get:
+      operationId: jsonataTenantRouting
+      tags: [jsonata]
+      summary: "Path parameters: derive a routing key and a region from the path template"
+      x-shot: 07-tenant
+      description: |
+        Path template variables are available through `$pathParameter`, and the
+                values are **not** URL-decoded for you: `acme%2Deu` arrives as written.
+                Keep tenant identifiers restricted to `[a-z0-9-]` in the contract, or
+                decode explicitly.
+        
+                The derived `routeKey` is what a `set` policy would write to a request
+                header consumed by the backend, or what an `operation-switch` would
+                branch on. `$pathParameters()` returns the whole map when you need to
+                pass the path through to a downstream service.
+
+        ```yaml
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-tenant
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          messageBody:
+            messageName: response
+            value: |
+              {
+                "tenant": $pathParameter('tenant'),
+                "normalized": $lowercase($pathParameter('tenant')),
+                "region": $substringAfter($pathParameter('tenant'), '-'),
+                "isEu": $lowercase($substringAfter($pathParameter('tenant'), '-')) = 'eu',
+                "routeKey": 'tenant-' & $lowercase($pathParameter('tenant')),
+                "method": $httpMethod('request'),
+                "pathParameters": $pathParameters()
+              }
+        ```
+
+      parameters:
+        - {"name": "tenant", "in": "path", "required": true, "schema": {"type": "string"}, "example": "acme-eu"}
+      responses:
+        '200':
+          description: |
+            The JSON document built by the JSONata expression.
+  /payload/decode:
+    post:
+      operationId: jsonataPayloadDecode
+      tags: [jsonata]
+      summary: "Base64 envelopes: decode with $base64decode and prove the round trip"
+      x-shot: 08-decode
+      description: |
+        Base64 is the standard envelope for webhook payloads, signed blobs and
+                JWT segments. `$base64decode` returns a string; `$base64encode` takes a
+                string. Both are the only binary-ish primitives JSONata offers here -
+                there is no hex encoder.
+        
+                `roundTrips` compares the re-encoded text with the input; it is a cheap
+                way to reject non-canonical base64 (missing padding, non-zero trailing
+                bits) before decoding further. `prefix` shows `$substring(value, start,
+                length)` - the only slicing primitive available.
+        
+                Note that decoding does **not** make the payload parsed JSON: the
+                result is a string, and JSONata cannot parse strings into documents.
+                If you need the decoded document as data, do it in Lua
+                (`json.decode`), because JSONata cannot turn a string into a document.
+
+        ```yaml
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-decode
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          messageBody:
+            messageName: response
+            value: |
+              {
+                "decoded": $base64decode($body('request').envelope),
+                "decodedLength": $length($base64decode($body('request').envelope)),
+                "reencoded": $base64encode($base64decode($body('request').envelope)),
+                "roundTrips": $base64encode($base64decode($body('request').envelope)) = $body('request').envelope,
+                "contentType": $bodyType('request'),
+                "prefix": $substring($base64decode($body('request').envelope), 0, 7)
+              }
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "envelope": "eyJvcmRlcklkIjoiT1JELTEwMDEifQ==",
+          "encoding": "base64"
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"envelope": "eyJvcmRlcklkIjoiT1JELTEwMDEifQ==", "encoding": "base64"}
+      responses:
+        '200':
+          description: |
+            The JSON document built by the JSONata expression.
+  /state/pass:
+    post:
+      operationId: jsonataAssemblyState
+      tags: [jsonata]
+      summary: "Assembly state: a Set policy stores a variable, a later expression reads it with $variable"
+      x-shot: 09-state
+      description: |
+        Policies share an assembly context. Here a `Set` policy normalises the
+                tenant **once** -
+        
+                ```yaml
+                kind: Set
+                spec:
+                  valueType: jsonata
+                  variable:
+                    name: tenant
+                    value: $lowercase($body('request').tenant)
+                ```
+        
+                - and every later policy reads it with `$variable('tenant')`. This is
+                how a small set of facts (tenant, correlation id, retry count) travels
+                through a long assembly without being recomputed.
+        
+                `valueType: jsonata` is essential - and it belongs to the **policy**,
+                not to the variable. Put it under `variable:` and the runtime quietly
+                stores the literal text `$lowercase($body('request').tenant)` instead of
+                evaluating it (see `defects/12-set-valuetype-nesting.md`).
+        
+                Variables are per-request and per-assembly; they are not shared between
+                concurrent requests. For state that outlives a request use the `cache`
+                policy.
+
+        ```yaml
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-set-tenant
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          variable:
+            name: tenant
+            value: $lowercase($body('request').tenant)
+        
+        # then, in a later policy:
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-state
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          messageBody:
+            messageName: response
+            value: |
+              {
+                "tenant": $variable('tenant'),
+                "greeting": 'hello ' & $uppercase($variable('tenant')),
+                "requestedBy": $body('request').user,
+                "isEu": $substringAfter($variable('tenant'), '-') = 'eu'
+              }
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "tenant": "ACME-EU",
+          "user": "ada"
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"tenant": "ACME-EU", "user": "ada"}
+      responses:
+        '200':
+          description: |
+            The JSON document built by the JSONata expression.
+  /errors/policy:
+    post:
+      operationId: jsonataPolicyError
+      tags: [jsonata]
+      summary: "Custom errors: raise a policy error with $error when a guard fails"
+      x-shot: 10-policy-error
+      description: |
+        Guards belong in the gateway when every consumer must obey them. `$error`
+                raises a **policy error**, which the runtime turns into a gateway error
+                response - the backend is never called.
+        
+                The guard is a `switch` case whose condition is JSONata:
+        
+                ```yaml
+                kind: Switch
+                spec:
+                  cases:
+                    - condition: $exists($body('request').amount) and $number($body('request').amount) < 0
+                      execute:
+                        - $ref: '{{ref:nano-jsonata-error-amount}}'
+                ```
+        
+                and the case executes a `Set` whose whole expression is
+                `$error('amount must be greater than zero')`. When the condition is
+                false the case is skipped and the normal expression runs, so the same
+                operation succeeds for `{"amount": 10}`.
+        
+                Use `$error` for conditions that are bugs or contract violations; for
+                expected negative outcomes return a normal response with a status code
+                (`set` on the response message, or a `switch` to a `return` policy),
+                because policy errors are 500-class and look like a gateway fault in
+                client telemetry. The `throw` policy is the structured alternative when
+                you need a specific error payload.
+
+        ```yaml
+        kind: Switch
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-switch-guard
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          cases:
+            - condition: $exists($body('request').amount) and $number($body('request').amount) < 0
+              execute:
+                - $ref: nanogw-policy-samples:nano-jsonata-error-amount:1.0.0
+        
+        # then, in a later policy:
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-guard-pass
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          messageBody:
+            messageName: response
+            value: |
+              {
+                "amount": $number($body('request').amount),
+                "accepted": true,
+                "message": 'amount accepted'
+              }
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "amount": -5
+        }
+        ```
+
+      x-expect-status: 500
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"amount": -5}
+      responses:
+        '500':
+          description: |
+            The canonical gateway error produced by the failed expression
+            (`JsonataNoMatchError`). The exact status and body are shown in the
+            live capture above.
+  /errors/no-match:
+    post:
+      operationId: jsonataNoMatch
+      tags: [jsonata]
+      summary: "Failure mode: a bare path that selects nothing raises JsonataNoMatchError"
+      x-shot: 11-no-match
+      description: |
+        A deliberately broken operation, documented because the failure is
+                easy to produce by accident and hard to recognise. The whole expression
+                is `$body('request').customer.id`: the body has no `customer` member, so
+                the expression has no result at all and the runtime answers
+                `500 Internal Server Error` (`JsonataNoMatchError` in the log).
+        
+                Path access is strict on purpose - the alternative (silently yielding
+                `null`) turns a contract break into bad data downstream. The safe
+                pattern is to build an object: `{"customerId": $body('request').customer.id}`
+                produces `{}` when the path is absent, because object construction drops
+                properties whose value is *nothing*. Only a *bare* path can fail the
+                whole operation.
+
+        ```yaml
+        kind: Set
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-jsonata-no-match
+          namespace: nanogw-policy-samples
+          version: '1.0.0'
+          tags: []
+          labels:
+            gatewayTypes:
+              - nano
+        spec:
+          valueType: jsonata
+          messageBody:
+            messageName: response
+            value: |
+              $body('request').customer.id
+        ```
+
+        Request body:
+
+        ```json
+        {
+          "present": 1
+        }
+        ```
+
+      x-expect-status: 500
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"present": 1}
+      responses:
+        '500':
+          description: |
+            The canonical gateway error produced by the failed expression
+            (`JsonataNoMatchError`). The exact status and body are shown in the
+            live capture above.

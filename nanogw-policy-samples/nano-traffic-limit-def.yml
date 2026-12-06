@@ -1,0 +1,18 @@
+kind: CountLimitDef
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-traffic-limit-def
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  max: 2
+  autoDecrement: false
+  extensions:
+    dp-nano-gateway:
+      apiVersion: api.ibm.com/v1
+      spec:
+        dynamicValue: $queryParameter('request', 'client')

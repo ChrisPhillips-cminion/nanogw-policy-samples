@@ -1,0 +1,20 @@
+kind: Switch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch-resource
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - condition: "$pathParameter('id') = 'gold'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-gold:1.0.0
+    - condition: "$pathParameter('id') = 'silver'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-silver:1.0.0
+  otherwise:
+    - $ref: nanogw-policy-samples:nano-switch-set-standard:1.0.0

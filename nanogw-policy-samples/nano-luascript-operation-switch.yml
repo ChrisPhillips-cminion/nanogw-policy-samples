@@ -1,0 +1,66 @@
+kind: OperationSwitch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-luascript-operation-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - conditions:
+        - verbPath:
+            path: /audit/enrich
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-luascript-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-luascript-audit-enrich:1.0.0
+    - conditions:
+        - verbPath:
+            path: /text/normalise
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-luascript-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-luascript-text-normalise:1.0.0
+    - conditions:
+        - verbPath:
+            path: /log/parse
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-luascript-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-luascript-log-parse:1.0.0
+    - conditions:
+        - verbPath:
+            path: /token/freshness
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-luascript-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-luascript-token-freshness:1.0.0
+    - conditions:
+        - verbPath:
+            path: /headers/multi
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-luascript-headers-multi:1.0.0
+    - conditions:
+        - verbPath:
+            path: /response/pretty
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-luascript-pretty-response:1.0.0
+    - conditions:
+        - verbPath:
+            path: /action/run
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-luascript-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-luascript-action-run:1.0.0
+    - conditions:
+        - verbPath:
+            path: /errors/lua-error
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-luascript-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-luascript-lua-error:1.0.0

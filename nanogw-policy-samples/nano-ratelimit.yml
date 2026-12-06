@@ -1,0 +1,18 @@
+kind: API
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-ratelimit
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  type: REST
+  description: "Worked RateLimit patterns for the DataPower Nano Gateway."
+spec:
+  api-spec:
+    $path: ./nano-ratelimit-spec.yml
+  policy-sequence:
+    - $ref: nanogw-policy-samples:nano-ratelimit-sequence:1.0.0
+  uriSchemes:
+    $ref: nanogw-policy-samples:nano-ratelimit-uri:1.0.0
+  cors:
+    $ref: nanogw-policy-samples:nano-ratelimit-cors:1.0.0

@@ -1,0 +1,20 @@
+kind: Switch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch-numeric
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - condition: "$number($queryParameter('request','value')) > 100"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-greater-100:1.0.0
+    - condition: "$number($queryParameter('request','value')) >= 50"
+      execute:
+        - $ref: nanogw-policy-samples:nano-switch-set-between-50-100:1.0.0
+  otherwise:
+    - $ref: nanogw-policy-samples:nano-switch-set-less-50:1.0.0

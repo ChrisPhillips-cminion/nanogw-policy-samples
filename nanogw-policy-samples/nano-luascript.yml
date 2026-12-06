@@ -1,0 +1,18 @@
+kind: API
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-luascript
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  type: REST
+  description: "Worked Lua Script gateway patterns for the DataPower Nano Gateway, each executed offline on Lua 5.1 and LuaJIT before publishing."
+spec:
+  api-spec:
+    $path: ./nano-luascript-spec.yml
+  policy-sequence:
+    - $ref: nanogw-policy-samples:nano-luascript-sequence:1.0.0
+  uriSchemes:
+    $ref: nanogw-policy-samples:nano-luascript-uri:1.0.0
+  cors:
+    $ref: nanogw-policy-samples:nano-luascript-cors:1.0.0

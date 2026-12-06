@@ -1,0 +1,17 @@
+kind: Retry
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-resilience-retry-flaky
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  delay: 300
+  maxRetries: 2
+  retryOn:
+    - CustomError
+  execute:
+    - $ref: nanogw-policy-samples:nano-resilience-invoke-flaky:1.0.0

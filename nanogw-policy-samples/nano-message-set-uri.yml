@@ -1,0 +1,18 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-message-set-uri
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  messageUri:
+    messageName: request
+    nameType: plain
+    path: /set/method
+    queryParams:
+      - name: rewritten
+        value: 'yes'

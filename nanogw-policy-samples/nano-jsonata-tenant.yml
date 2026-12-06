@@ -1,0 +1,26 @@
+kind: Set
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-jsonata-tenant
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  valueType: jsonata
+  messageBody:
+    messageName: response
+    value: |
+      $pathParameters() . [
+        {
+          "tenant": tenant,
+          "normalized": $lowercase(tenant),
+          "region": $substringAfter(tenant, '-'),
+          "isEu": $lowercase($substringAfter(tenant, '-')) = 'eu',
+          "routeKey": 'tenant-' & $lowercase(tenant),
+          "method": $httpMethod('request'),
+          "pathParameters": $
+        }
+      ]

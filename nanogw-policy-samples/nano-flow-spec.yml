@@ -1,0 +1,386 @@
+openapi: 3.0.3
+info:
+  title: Nano Gateway assembly control flow
+  version: 1.0.0
+  contact:
+    name: Nano Gateway policy samples
+  description: |
+    # Assembly control flow for the DataPower Nano Gateway
+
+    Six patterns for the part of an assembly that is not a data
+    transformation: `If` (conditional block), `Throw` (your own error), `Return`
+    (early success), `Try`/`catch`/`finally` (recovery), `Or` (ordered
+    fallback) and `Block` (attack filtering).
+
+    The companion APIs cover the other halves of the same problem:
+    `nano-switch` for multi-way branching, `nano-jsonata` for shaping data and
+    raising policy errors (`$error`), `nano-luascript` for logic JSONata cannot
+    express.
+
+    ## Which policy for which decision
+
+    | Need | Policy | Failure looks like |
+    |---|---|---|
+    | run a block when a condition holds | `If` | nothing - the block is skipped |
+    | choose between N cases | `Switch` / `OperationSwitch` | nothing - `otherwise` runs |
+    | fail with a status and body you choose | `Throw` | that status + body, counted as an error |
+    | stop early, successfully | `Return` | nothing - the assembly ends |
+    | recover from a failure | `Try` | handled, caller sees the catch response |
+    | try a second option | `Or` | handled, first success wins |
+    | reject an attacker | `Block` | 403, no backend call |
+    | reject a contract violation | `Validate` (phase 2C) | 400 with validation detail |
+
+    ## Three rules that are easy to get wrong
+
+    1. **`If` has no else.** A false condition is not an error and produces no
+       response; if the operation has nothing after it, the caller gets an empty
+       `200`. Use `Switch` when both branches matter.
+    2. **`Throw` is for the client, `$error` is for the operator.** `$error` in a
+       JSONata expression is a `500` policy error with a generic body
+       (`nano-jsonata`, `POST /errors/policy`); `Throw(CustomError)` is whatever
+       status and message you configure.
+    3. **Order is the contract.** `Return` stops everything after it,
+       `finally` runs after everything else, and `Block` only protects what comes
+       after it in the sequence. Every operation below is a statement about that
+       order.
+
+    ## Offline verification and the live matrix
+
+    `python3 ../local-run.py nano-flow` boots a local `dpn-runtime` with this
+    assembly and calls all six operations before anything is published
+    (`breakthrough/11-local-runtime-harness.md`), and `./test-flow.sh` asserts
+    the live gateway: 6 positive cases, the documented `422`/`403` negatives and
+    the credential negatives.
+
+    | Operation | Pattern |
+    |---|---|
+    | `GET /guard/if` | run a policy block only when a JSONata condition holds |
+    | `POST /error/custom` | fail with your own status code and error body |
+    | `GET /flow/early-return` | stop the assembly early with a success result |
+    | `GET /recover/try` | recover from a failure and always run the cleanup |
+    | `GET /fallback/or` | try policies in order and keep the first success |
+    | `GET /security/block` | reject an attack signature before any other policy runs |
+
+servers:
+  - url: /nano-flow
+tags:
+  - name: flow
+    description: Assembly control flow patterns
+paths:
+  /guard/if:
+    get:
+      operationId: flowGuardIf
+      tags: [flow]
+      summary: "If: run a policy block only when a JSONata condition holds"
+      x-shot: 01-if
+      description: |
+        `If` is the simplest branch: a JSONata `condition` and the `execute`
+        list to run when it is true. There is **no else branch** - if you need
+        one, that is `Switch` with `cases` + `otherwise`
+        (`nano-switch`, `POST /basic`).
+        
+        ```yaml
+        kind: If
+        spec:
+          condition: $exists($header('request', 'X-Mode'))
+          execute:
+            - $ref: 'nanogw-policy-samples:nano-flow-set-guard:1.0.0'
+        ```
+        
+        The condition is evaluated against the request message, so the context
+        functions from `$header('request', ...)` to `$body('request').x` are the
+        only way to look at it (`breakthrough/12-jsonata-evaluation-context.md`).
+        A condition that is not a boolean - for example a bare path that
+        resolves to nothing - is false, and the block silently does not run,
+        which is the same failure mode a `switch` case has.
+        
+        The operations here are `If` used for its two real purposes: *make a
+        later policy possible* (this one sets a header that the response then
+        echoes) and *block a request* (the next two operations).
+
+        Policies in the assembled order:
+
+        * `nano-flow-if-guard.yml`
+        * `nano-flow-set-guard-response.yml`
+
+        Request headers: `-H 'X-Mode: strict'`
+
+      x-example-headers: {"X-Mode": "strict"}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /error/custom:
+    post:
+      operationId: flowCustomError
+      tags: [flow]
+      summary: "Throw: fail with your own status code and error body"
+      x-shot: 02-throw
+      description: |
+        `Throw` ends the assembly with an error you define, which is the one
+        thing `$error` in JSONata cannot do: `$error` always surfaces as a
+        `500 Internal Server Error` with the gateway's generic body
+        (`nano-jsonata`, `POST /errors/policy`), while `Throw` controls both
+        status and payload:
+        
+        ```yaml
+        kind: Throw
+        spec:
+          error:
+            CustomError:
+              message: amount must be greater than zero
+              messageType: plain
+              status: 422
+        ```
+        
+        `messageType: plain` sends the string as the body, verbatim - the
+        captured example below is 33 bytes of text, not JSON. The `error` object
+        also accepts `BadRequestError`, `ConnectionError`, `ValidateError` and
+        `LimitExceededError`, each with its own fields, and a bare `Throw` with
+        no `error` re-throws the current error - which is only useful inside a
+        `catch` block.
+        
+        The guard that decides whether to throw is an `If` on the parsed body:
+        
+        ```yaml
+        condition: $exists($body('request').amount) and $number($body('request').amount) < 0
+        ```
+        
+        A 4xx from `Throw` looks like an error to the client but **not** to the
+        gateway's error metrics: nothing was broken, the contract was enforced.
+
+        Policies in the assembled order:
+
+        * `nano-flow-parse-request.yml`
+        * `nano-flow-if-amount.yml`
+        * `nano-flow-set-amount-ok.yml`
+
+        Request body:
+
+        ```json
+        {
+          "amount": -5
+        }
+        ```
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example: {"amount": -5}
+      x-expect-status: 422
+      responses:
+        '422':
+          description: |
+            The documented negative case: the policy stops the request here.
+  /flow/early-return:
+    get:
+      operationId: flowEarlyReturn
+      tags: [flow]
+      summary: "Return: stop the assembly early with a success result"
+      x-shot: 03-return
+      description: |
+        `Return` ends the assembly *successfully* at the point it runs. Anything
+        after it in the same `execute` list is skipped, including the policy
+        that would have produced the normal response.
+        
+        The operation proves that ordering matters more than the response: the
+        first `Set` writes `tail: not reached`, then `Return` stops the
+        assembly, and a second `Set` later in the same list would have
+        overwritten the body. Because it never runs, the caller sees the first
+        body.
+        
+        This is how you implement "answer from the gateway and never call the
+        backend" for a subset of requests - a cache hit, a health probe, a
+        deprecation notice. `level` is optional and is the nesting depth of the
+        block to return from; `0` (the default) returns from the outermost
+        assembly, and a non-zero level stops only that nested block, which is
+        how you leave an `If` or `Or` block without ending the request.
+        
+        Compare with `Throw`: `Return` is a success (2xx, normal completion),
+        `Throw` is a failure (4xx/5xx, error metrics, `catch` blocks fire).
+        
+        The two policies, in the order the assembly runs them:
+        
+        ```yaml
+        kind: If
+        spec:
+          condition: $queryParameter('request', 'skip') = 'true'
+          execute:
+            - $ref: 'nanogw-policy-samples:nano-flow-set-early:1.0.0'
+            - $ref: 'nanogw-policy-samples:nano-flow-return:1.0.0'   # stops here
+        ---
+        kind: Set                      # the normal path: only reached when skip!=true
+        spec:
+          valueType: jsonata
+          messageBody:
+            messageName: response
+            value: '{ "path": "normal", "tail": "reached" }'
+        ```
+
+        Policies in the assembled order:
+
+        * `nano-flow-if-skip.yml`
+        * `nano-flow-set-normal.yml`
+
+        Query string: `?skip=true`
+
+      parameters:
+        - {"name": "skip", "in": "query", "example": "true", "required": false, "schema": {"type": "string"}}
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /recover/try:
+    get:
+      operationId: flowTryCatch
+      tags: [flow]
+      summary: "Try/catch/finally: recover from a failure and always run the cleanup"
+      x-shot: 04-try
+      description: |
+        `Try` is the structured error handler. `execute` runs first; if any
+        policy in it fails, the matching `catch` block runs instead of the
+        failure reaching the caller; `finally` runs in both cases.
+        
+        ```yaml
+        kind: Try
+        spec:
+          execute:
+            - $ref: 'nanogw-policy-samples:nano-flow-throw-unavailable:1.0.0'
+          catch:
+            - errors:
+                - CustomError
+              execute:
+                - $ref: 'nanogw-policy-samples:nano-flow-set-recovered:1.0.0'
+          finally:
+            - $ref: 'nanogw-policy-samples:nano-flow-set-finally:1.0.0'
+        ```
+        
+        `errors` lists the error *types* to handle (`CustomError`,
+        `ConnectionError`, `BadRequestError`, `ValidateError`,
+        `LimitExceededError`); omitting it catches everything, which is the
+        usual shape for "turn any backend failure into a friendly response".
+        
+        Two things worth knowing before you rely on it:
+        
+        * `finally` runs even when the `execute` block succeeded, so it is the
+          right place for telemetry-style bookkeeping, not for the success
+          response - a `Set` in `finally` would overwrite the real body.
+        * A `catch` block that itself throws is not caught by the same `Try`;
+          the assembly fails with the second error. Nest a `Try` if you need
+          that hygiene.
+
+        Policies in the assembled order:
+
+        * `nano-flow-try-recover.yml`
+        * `nano-flow-set-finally-report.yml`
+
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /fallback/or:
+    get:
+      operationId: flowOrFallback
+      tags: [flow]
+      summary: "Or: try policies in order and keep the first success"
+      x-shot: 05-or
+      description: |
+        `Or` runs its options in order and stops at the first one that does not
+        fail - the assembly-level equivalent of `||`, and the cheapest way to
+        express "primary, then fallback" in one policy.
+        
+        ```yaml
+        kind: Or
+        spec:
+          options:
+            - - $ref: 'nanogw-policy-samples:nano-flow-throw-primary:1.0.0'
+            - - $ref: 'nanogw-policy-samples:nano-flow-set-fallback:1.0.0'
+        ```
+        
+        Each option is a **list of policies** (a block), not a single policy, so
+        an option can be a whole sub-assembly. Options are tried in order and
+        the first one that completes without an error wins; if all of them fail,
+        the assembly fails with the last error.
+        
+        This is *not* a `Try`: `Or` does not let you observe *which* option
+        succeeded unless the options themselves record it, and it does not run
+        cleanup. Use it for a choice between equivalent sources (two backends,
+        two credential stores), and `Try` when you need to handle the failure
+        itself. The response here reports `attempts: 2` because the first option
+        is a `Throw` and the second is the `Set` that answers.
+
+        Policies in the assembled order:
+
+        * `nano-flow-or-fallback.yml`
+
+      responses:
+        '200':
+          description: |
+            The response produced by the assembly.
+  /security/block:
+    get:
+      operationId: flowBlockRequest
+      tags: [flow]
+      summary: "Block: reject an attack signature before any other policy runs"
+      x-shot: 06-block
+      description: |
+        `Block` is the security policy, and it is deliberately *not* a
+        validation policy: it filters out malicious clients and protocol
+        artifacts (bad IPs, hostile user agents, attack signatures), while
+        `Validate` enforces the API contract. The docs are explicit that using
+        `Block` for "this header must be present" is the wrong tool.
+        
+        ```yaml
+        kind: Block
+        spec:
+          header:
+            denyList:
+              - name: X-Attack
+                value: '1'
+        ```
+        
+        Four targets (`ip`, `header`, `queryParam`, `cookie`) and three modes
+        per target:
+        
+        | Mode | Meaning |
+        |---|---|
+        | `denyList` | block when a key/value matches; unknown keys pass |
+        | `allowList` | allow only keys/values listed; anything else blocks (strict, easy to get wrong: `Accept` and `User-Agent` must be listed too) |
+        | `constraints` | values are checked only for the keys listed; unknown keys are ignored |
+        
+        Values are matched exactly unless an entry sets `valueType: regex`. An
+        empty list is a no-op for `denyList`/`constraints` but blocks
+        **everything** for `allowList`.
+        
+        The block happens where the policy sits in the sequence, so put it first:
+        before `parse`, before any `invoke`, and - in this project - before the
+        response is built. The caller gets a bare body:
+        
+        ```http
+        HTTP/1.1 403 Forbidden
+        content-length: 9
+        
+        Forbidden
+        ```
+        
+        - no JSON, no `Content-Type`, nothing to parse and nothing that tells an
+        attacker which signature matched. The gateway log is where that detail
+        goes (`Header value found in denyList, blocking request: (x-attack, "1")`).
+        The request never reaches a backend.
+
+        Policies in the assembled order:
+
+        * `nano-flow-block-attack.yml`
+        * `nano-flow-set-allowed.yml`
+
+        Request headers: `-H 'X-Attack: 1'`
+
+      x-example-headers: {"X-Attack": "1"}
+      x-expect-status: 403
+      responses:
+        '403':
+          description: |
+            The documented negative case: the policy stops the request here.

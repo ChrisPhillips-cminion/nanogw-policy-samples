@@ -1,0 +1,15 @@
+kind: If
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-flow-if-skip
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  condition: $queryParameter('request', 'skip') = 'true'
+  execute:
+    - $ref: nanogw-policy-samples:nano-flow-set-early:1.0.0
+    - $ref: nanogw-policy-samples:nano-flow-return:1.0.0

@@ -1,0 +1,18 @@
+kind: API
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-shape
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  type: REST
+  description: "Worked Redact/Remove/Transform/Validate patterns for the DataPower Nano Gateway."
+spec:
+  api-spec:
+    $path: ./nano-shape-spec.yml
+  policy-sequence:
+    - $ref: nanogw-policy-samples:nano-shape-sequence:1.0.0
+  uriSchemes:
+    $ref: nanogw-policy-samples:nano-shape-uri:1.0.0
+  cors:
+    $ref: nanogw-policy-samples:nano-shape-cors:1.0.0

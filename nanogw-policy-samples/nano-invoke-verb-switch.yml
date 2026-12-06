@@ -1,0 +1,32 @@
+kind: Switch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-invoke-verb-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - condition: "$queryParameter('request','verb') = 'POST'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-verb-post:1.0.0
+    - condition: "$queryParameter('request','verb') = 'PUT'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-verb-put:1.0.0
+    - condition: "$queryParameter('request','verb') = 'DELETE'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-verb-delete:1.0.0
+    - condition: "$queryParameter('request','verb') = 'PATCH'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-verb-patch:1.0.0
+    - condition: "$queryParameter('request','verb') = 'HEAD'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-verb-head:1.0.0
+    - condition: "$queryParameter('request','verb') = 'OPTIONS'"
+      execute:
+        - $ref: nanogw-policy-samples:nano-invoke-verb-options:1.0.0
+  otherwise:
+    - $ref: nanogw-policy-samples:nano-invoke-plain:1.0.0

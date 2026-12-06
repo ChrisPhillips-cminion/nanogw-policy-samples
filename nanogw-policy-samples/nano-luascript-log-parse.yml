@@ -1,0 +1,48 @@
+kind: LuaScript
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-luascript-log-parse
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  source: |
+    -- Gateway pattern: turn a semi-structured log line into JSON for the backend.
+    -- string.gmatch + tonumber are exactly what JSONata cannot do here (no $split,
+    -- no capturing groups, no key/value loop).
+    local req = context:get_message('request')
+    local resp = context:create_message('response')
+    local body = req.body:read() or {}
+    local line = tostring(body.line or '')
+
+    local tokens = {}
+    for token in line:gmatch('%S+') do
+      table.insert(tokens, token)
+    end
+
+    local parsed = {
+      timestamp = tokens[1],
+      level = tokens[2],
+      logger = tokens[3],
+      fields = {},
+    }
+
+    for i = 4, #tokens do
+      local key, value = string.match(tokens[i], '^([%w_%.%-]+)=(.*)$')
+      if key then
+        parsed.fields[key] = tonumber(value) or value
+      else
+        parsed.fields['arg' .. (i - 3)] = tonumber(tokens[i]) or tokens[i]
+      end
+    end
+
+    parsed.tokenCount = #tokens
+    parsed.fieldCount = 0
+    for _ in pairs(parsed.fields) do
+      parsed.fieldCount = parsed.fieldCount + 1
+    end
+
+    resp.body:write(parsed)

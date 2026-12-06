@@ -1,0 +1,18 @@
+kind: API
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  type: REST
+  description: "Demonstrates the DataPower Nano Gateway switch policy. Each operation exercises a different condition style."
+spec:
+  api-spec:
+    $path: ./nano-switch-spec.yml
+  policy-sequence:
+    - $ref: nanogw-policy-samples:nano-switch-sequence:1.0.0
+  uriSchemes:
+    $ref: nanogw-policy-samples:nano-switch-uri:1.0.0
+  cors:
+    $ref: nanogw-policy-samples:nano-switch-cors:1.0.0

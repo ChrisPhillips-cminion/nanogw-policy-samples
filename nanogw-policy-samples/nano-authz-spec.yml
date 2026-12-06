@@ -1,0 +1,360 @@
+openapi: 3.0.3
+info:
+  title: "Nano Gateway SetAuthorization: mint, forward and drop the Authorization header"
+  version: 1.0.0
+  contact:
+    name: Nano Gateway policy samples
+  description: |
+    # SetAuthorization on the Nano Gateway
+
+    One policy decides what the backend sees in `Authorization`. The order of
+    the assembly is the whole story:
+
+    ```text
+    caller ──▶ ExtractIdentity ─▶ Authenticate ─▶ Authorize ─▶ SetAuthorization ─▶ Invoke
+               (X-IBM-Client-Id)   (subscription)   (scopes)     the six modes       backend
+    ```
+
+    The caller's credential is checked by the security triple; `SetAuthorization`
+    then decides whether the upstream sees the caller's credential, a
+    gateway-owned one, or nothing at all. Every example below is a real capture
+    against the `echo` sample pod, whose `/echo` operation returns the headers it
+    received - so you can read the result instead of trusting the prose.
+
+    | Operation | Mode | What the backend receives |
+    |---|---|---|
+    | `GET /basic/static` | `basicStatic` | build upstream Basic credentials from literals |
+    | `GET /basic/mint` | `basicMint` | derive the upstream credential from the caller |
+    | `GET /basic/pass-through` | `basicIncoming` | forward the caller's own Basic credential |
+    | `GET /bearer/jwt` | `jwtIncoming` | forward the caller's JWT |
+    | `GET /bearer/oauth` | `oauthIncoming` | forward an opaque OAuth access token |
+    | `GET /strip` | `strip` | drop the caller's credential before the invoke |
+
+    ## Choosing a mode
+
+    ```text
+    is there an upstream credential?
+    ├─ no, the backend is public / network-authorised   → anonymous      (strip)
+    ├─ yes, and it is the caller's own                  → useIncoming    (forward)
+    │    ├─ HTTP Basic   → basic.useIncoming
+    │    ├─ a JWT       → jwt.useIncoming     (shape-checked)
+    │    └─ opaque      → oauth.useIncoming   (not shape-checked)
+    └─ yes, and it is ours                              → jsonata        (mint)
+         ├─ fixed pair                → literals
+         └─ per-consumer / per-tenant → $header / $telemetry / $variable
+    ```
+
+    Two rules that are easy to get wrong and hard to see afterwards:
+
+    * **Everything is a JSONata expression.** `username: "'example-user'"` with the
+      inner quotes. Without them the value is evaluated as a path, `undefined`
+      is encoded, and you get a syntactically valid credential for the user
+      `undefined` - a `200` from the echo and a `401` from the real backend.
+    * **`useIncoming` forwards, it does not normalise.** The scheme is checked
+      (`Basic` mode rejects a `Bearer` header with `400`) but the value is
+      passed byte for byte, so a token that the gateway could have minted
+      fresher is passed as-is, with the caller's expiry.
+
+    ## Not exercised here
+
+    `basic.secret` - Basic credentials from a Kubernetes `Secret` named in the
+    policy - resolves at *runtime start* (`Secret <name> not found` fails the
+    whole API), and the Secret has to live in the gateway runtime's namespace.
+    It is the right production answer for the mint case, and it is the one mode
+    that cannot be demonstrated on a shared lab cluster without leaking a
+    fixture into the platform's namespace.
+
+servers:
+  - url: /nano-authz
+tags:
+  - name: authz
+    description: Authorization header handling
+paths:
+  /basic/static:
+    get:
+      operationId: authzBasicStatic
+      tags: [authz]
+      summary: "SetAuthorization: build upstream Basic credentials from literals"
+      x-shot: 01-basic-static
+      description: |
+        The gateway holds the upstream credential and the caller never sees it.
+        `basic.jsonata` takes a `username` and an optional `password`, both
+        **JSONata expressions**, and the runtime base64-encodes the pair and
+        writes `Authorization: Basic <base64>` onto the message:
+        
+        ```yaml
+        kind: SetAuthorization
+        apiVersion: api.ibm.com/v1
+        metadata:
+          name: nano-authz-set-basic-static
+        spec:
+          message: request
+          basic:
+            static:
+              username: "'example-user'"
+              password: $(svcPortalPassword)
+            valueType: jsonata
+        ```
+        
+        (`basic.static` + `valueType: jsonata` is the form the project schema
+        requires; the build rewrites it into the runtime's `basic.jsonata` map -
+        `defects/33`. The runtime would reject the schema form if it reached it
+        untransformed, which `local-run.py` reproduces.)
+        
+        The quoting matters: the expressions are JSONata, so the literal strings
+        are written `"'example-user'"` - single quotes inside a YAML double-quoted
+        scalar. Writing `username: example-user` makes the policy evaluate the
+        *path* `example-user`, which is the JSONata equivalent of `undefined`, and
+        the header becomes `Basic Og==` (an empty pair) rather than an error.
+        That is the one silent failure mode of this policy: check the base64,
+        not the status code. The `password` is the exception to the JSONata
+        rule: the publish validation rejects literal passwords
+        (`Do not enter actual passwords`), so it is a `$(VARIABLE_NAME)`
+        resource reference - resolved from a user-defined property of the same
+        name (`svcPortalPassword`, value `example-password` in the captures below) in
+        the catalog's settings.
+        
+        Because `message: request` names the *request* message, the header is
+        what the backend receives. `message: response` writes it onto the
+        response going back to the caller, which is a different idea entirely
+        (and one you should be able to justify).
+
+        Policies in the assembled order:
+
+        * `nano-authz-set-basic-static.yml`
+        * `nano-authz-invoke-basicStatic.yml`
+
+      responses:
+        '200':
+          description: |
+            The echo backend's view of the request it received.
+  /basic/mint:
+    get:
+      operationId: authzBasicMint
+      tags: [authz]
+      summary: "SetAuthorization: derive the upstream credential from the caller"
+      x-shot: 02-basic-mint
+      description: |
+        The same policy with a request-derived username: the caller presents an
+        API key, the gateway turns it into the Basic credential the legacy
+        backend insists on.
+        
+        ```yaml
+        spec:
+          message: request
+          basic:
+            static:
+              username: "$header('request', 'X-Api-Key')"
+              password: $(svcPortalPassword)
+            valueType: jsonata
+        ```
+        
+        `$header('request', ...)` is one of the context functions: an expression
+        cannot see the request implicitly (`breakthrough/12`), so it names the
+        message and the header explicitly. The result is
+        `Basic base64('team-42' + ':' + 'example-password')` - the pair is assembled and
+        encoded by the policy, never by the expression (the password itself
+        comes from the `svcPortalPassword` catalog property).
+        
+        Two properties make this the pattern worth copying:
+        
+        * the upstream password is *not* the caller's secret, so it can be
+          rotated on the gateway without touching a single client;
+        * `$header` returns `undefined` when the header is missing, and the
+          policy fails the whole request: a missing `X-Api-Key` answers
+          `500 Internal Server Error`, not `401` (`defects/32`). That is the
+          mirror image of the `useIncoming` case - the client's mistake is
+          reported as a server error - so if you want a clean `400`, guard the
+          header with a `Switch` (`nano-switch`) or an `If` (`nano-flow`) before
+          the invoke, or make the key a *subscription* credential so the
+          security triple rejects it before the assembly runs.
+
+        Policies in the assembled order:
+
+        * `nano-authz-set-basic-mint.yml`
+        * `nano-authz-invoke-basicMint.yml`
+
+        Request headers: `-H 'X-Api-Key: team-42'`
+
+      x-example-headers: {"X-Api-Key": "team-42"}
+      responses:
+        '200':
+          description: |
+            The echo backend's view of the request it received.
+  /basic/pass-through:
+    get:
+      operationId: authzBasicIncoming
+      tags: [authz]
+      summary: "SetAuthorization: forward the caller's own Basic credential"
+      x-shot: 03-basic-pass-through
+      description: |
+        `basic.useIncoming` copies the caller's `Authorization` header onto the
+        message. No credential is stored in the gateway and nothing is decoded
+        or re-encoded - the backend authenticates the *caller*.
+        
+        ```yaml
+        spec:
+          message: request
+          basic:
+            useIncoming: {}
+        ```
+        
+        The empty map is the whole option: `useIncoming` is a marker, not a
+        setting. This is the right choice when the backend is the only party
+        that can verify the credential (a per-user password, a token bound to
+        the consumer) and the gateway should not be in the business of holding
+        secrets.
+        
+        It is also the least forgiving mode. Measured behaviour of this
+        operation:
+        
+        | the caller sends | result |
+        |---|---|
+        | `Authorization: Basic ...` | forwarded verbatim, `200` |
+        | `Authorization: Bearer ...` | `400 Bad Request` |
+        | no `Authorization` at all | `500 Internal Server Error` |
+        
+        The `Bearer` case is the policy refusing to pass a scheme it was not
+        asked to pass. The missing-header case is a wrong status code - a client
+        error reported as a server error (`defects/32`) - which is why the test
+        matrix asserts `400` for the wrong scheme and only records `500` for the
+        absent one.
+
+        Policies in the assembled order:
+
+        * `nano-authz-set-basic-incoming.yml`
+        * `nano-authz-invoke-basicIncoming.yml`
+
+        Request headers: `-H 'Authorization: Basic Y2FsbGVyOnBhc3M='`
+
+      x-example-headers: {"Authorization": "Basic Y2FsbGVyOnBhc3M="}
+      responses:
+        '200':
+          description: |
+            The echo backend's view of the request it received.
+  /bearer/jwt:
+    get:
+      operationId: authzJwtIncoming
+      tags: [authz]
+      summary: "SetAuthorization: forward the caller's JWT"
+      x-shot: 04-jwt-pass-through
+      description: |
+        `jwt.useIncoming` forwards a JSON Web Token, and *validates its shape*:
+        a three-part dotted token is accepted, an opaque string is not.
+        
+        ```yaml
+        spec:
+          message: request
+          jwt:
+            useIncoming: {}
+        ```
+        
+        With a JWT the operation returns the token unchanged - the gateway does
+        not re-sign it, does not decode the payload into headers, and does not
+        check the signature here (that is `Authenticate`/`Authorize` territory,
+        and they are already in the assembly). What `jwt` buys over `oauth` is
+        the shape check:
+        
+        | the caller sends | `jwt.useIncoming` | `oauth.useIncoming` |
+        |---|---|---|
+        | `Bearer <three-part JWT>` | forwarded | forwarded |
+        | `Bearer opaque-token-123` | **400** | forwarded |
+        
+        So `jwt` is for "the upstream speaks JWT and I want a malformed token to
+        fail at the edge", `oauth` for "the upstream has its own opaque token
+        format and only it can judge". Both are pass-through modes: if the
+        credential has to be *changed* on the way, use `basic.jsonata` or a
+        `Set` policy (`nano-message`).
+
+        Policies in the assembled order:
+
+        * `nano-authz-set-jwt-incoming.yml`
+        * `nano-authz-invoke-jwtIncoming.yml`
+
+        Request headers: `-H 'Authorization: Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhbGljZSIsInNjb3BlIjoicmVhZCJ9.'`
+
+      x-example-headers: {"Authorization": "Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhbGljZSIsInNjb3BlIjoicmVhZCJ9."}
+      responses:
+        '200':
+          description: |
+            The echo backend's view of the request it received.
+  /bearer/oauth:
+    get:
+      operationId: authzOauthIncoming
+      tags: [authz]
+      summary: "SetAuthorization: forward an opaque OAuth access token"
+      x-shot: 05-oauth-pass-through
+      description: |
+        The same pass-through for a token the gateway cannot validate:
+        
+        ```yaml
+        spec:
+          message: request
+          oAuth2:
+            useIncoming: {}
+        ```
+        
+        `opaque-token-123` is not a JWT and the policy does not care - `oauth`
+        accepts any `Bearer <token>` and copies it. This is the mode for an
+        upstream that issues its own tokens (an OAuth introspection endpoint, a
+        vendor API), where a shape check at the gateway would only produce false
+        negatives.
+        
+        The distinction from `/bearer/jwt` is entirely the shape check; the
+        forwarded header is byte-identical in both cases. Both also require the
+        `Bearer ` scheme - a `Basic` header sent here is a `400`.
+
+        Policies in the assembled order:
+
+        * `nano-authz-set-oauth-incoming.yml`
+        * `nano-authz-invoke-oauthIncoming.yml`
+
+        Request headers: `-H 'Authorization: Bearer opaque-token-123'`
+
+      x-example-headers: {"Authorization": "Bearer opaque-token-123"}
+      responses:
+        '200':
+          description: |
+            The echo backend's view of the request it received.
+  /strip:
+    get:
+      operationId: authzStrip
+      tags: [authz]
+      summary: "SetAuthorization: drop the caller's credential before the invoke"
+      x-shot: 06-strip
+      description: |
+        `anonymous` removes the header. The caller authenticated to the gateway
+        with `Basic Y2FsbGVyOnBhc3M=`, and the backend receives no
+        `Authorization` at all:
+        
+        ```yaml
+        spec:
+          message: request
+          anonymous: {}
+        ```
+        
+        This is the pattern for a *trusted* third party that must not receive
+        the consumer's credential - a public integration, a logging or analytics
+        hop, a call to a service whose authorisation is the network policy. It is
+        the safe default whenever the token in hand is scoped to the API
+        gateway and not to the backend.
+        
+        The echo behind this operation returns the headers it received, so the
+        absence is visible in the response body - there is no `authorization`
+        key at all, not an empty one. And note what `anonymous` does *not* do: it
+        does not skip authentication. `ExtractIdentity`/`Authenticate`/
+        `Authorize` already ran, so the caller still has to present a valid
+        subscription; the policy only decides what the backend is told.
+
+        Policies in the assembled order:
+
+        * `nano-authz-set-anonymous.yml`
+        * `nano-authz-invoke-strip.yml`
+
+        Request headers: `-H 'Authorization: Basic Y2FsbGVyOnBhc3M='`
+
+      x-example-headers: {"Authorization": "Basic Y2FsbGVyOnBhc3M="}
+      responses:
+        '200':
+          description: |
+            The echo backend's view of the request it received.

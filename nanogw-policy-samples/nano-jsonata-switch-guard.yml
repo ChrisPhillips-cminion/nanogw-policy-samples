@@ -1,0 +1,15 @@
+kind: Switch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-jsonata-switch-guard
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - condition: $exists($body('request').amount) and $number($body('request').amount) < 0
+      execute:
+        - $ref: nanogw-policy-samples:nano-jsonata-error-amount:1.0.0

@@ -1,0 +1,54 @@
+kind: OperationSwitch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-authz-operation-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - conditions:
+        - verbPath:
+            path: /basic/static
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-authz-set-basic-static:1.0.0
+        - $ref: nanogw-policy-samples:nano-authz-invoke-basicStatic:1.0.0
+    - conditions:
+        - verbPath:
+            path: /basic/mint
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-authz-set-basic-mint:1.0.0
+        - $ref: nanogw-policy-samples:nano-authz-invoke-basicMint:1.0.0
+    - conditions:
+        - verbPath:
+            path: /basic/pass-through
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-authz-set-basic-incoming:1.0.0
+        - $ref: nanogw-policy-samples:nano-authz-invoke-basicIncoming:1.0.0
+    - conditions:
+        - verbPath:
+            path: /bearer/jwt
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-authz-set-jwt-incoming:1.0.0
+        - $ref: nanogw-policy-samples:nano-authz-invoke-jwtIncoming:1.0.0
+    - conditions:
+        - verbPath:
+            path: /bearer/oauth
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-authz-set-oauth-incoming:1.0.0
+        - $ref: nanogw-policy-samples:nano-authz-invoke-oauthIncoming:1.0.0
+    - conditions:
+        - verbPath:
+            path: /strip
+            verb: GET
+      execute:
+        - $ref: nanogw-policy-samples:nano-authz-set-anonymous:1.0.0
+        - $ref: nanogw-policy-samples:nano-authz-invoke-strip:1.0.0

@@ -1,0 +1,50 @@
+kind: OperationSwitch
+apiVersion: api.ibm.com/v1
+metadata:
+  name: nano-shape-operation-switch
+  namespace: nanogw-policy-samples
+  version: '1.0.0'
+  tags: []
+  labels:
+    gatewayTypes:
+      - nano
+spec:
+  cases:
+    - conditions:
+        - verbPath:
+            path: /redact/body
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-shape-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-shape-redact-body:1.0.0
+        - $ref: nanogw-policy-samples:nano-shape-echo-body:1.0.0
+    - conditions:
+        - verbPath:
+            path: /redact/headers
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-shape-redact-envelope:1.0.0
+        - $ref: nanogw-policy-samples:nano-shape-read-envelope:1.0.0
+    - conditions:
+        - verbPath:
+            path: /remove/body
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-shape-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-shape-remove-body:1.0.0
+        - $ref: nanogw-policy-samples:nano-shape-echo-body:1.0.0
+    - conditions:
+        - verbPath:
+            path: /transform/header
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-shape-transform-header:1.0.0
+        - $ref: nanogw-policy-samples:nano-shape-read-headers:1.0.0
+    - conditions:
+        - verbPath:
+            path: /validate/request
+            verb: POST
+      execute:
+        - $ref: nanogw-policy-samples:nano-shape-parse-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-shape-validate-request:1.0.0
+        - $ref: nanogw-policy-samples:nano-shape-set-validated:1.0.0
