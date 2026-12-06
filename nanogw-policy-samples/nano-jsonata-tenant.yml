@@ -13,14 +13,12 @@ spec:
   messageBody:
     messageName: response
     value: |
-      $pathParameters() . [
-        {
-          "tenant": tenant,
-          "normalized": $lowercase(tenant),
-          "region": $substringAfter(tenant, '-'),
-          "isEu": $lowercase($substringAfter(tenant, '-')) = 'eu',
-          "routeKey": 'tenant-' & $lowercase(tenant),
-          "method": $httpMethod('request'),
-          "pathParameters": $
-        }
-      ]
+      {
+        "tenant": $pathParameter('tenant'),
+        "normalized": $lowercase($pathParameter('tenant')),
+        "region": $substringAfter($pathParameter('tenant'), '-'),
+        "isEu": $lowercase($substringAfter($pathParameter('tenant'), '-')) = 'eu',
+        "routeKey": 'tenant-' & $lowercase($pathParameter('tenant')),
+        "method": $httpMethod('request'),
+        "pathParameters": $pathParameters()
+      }

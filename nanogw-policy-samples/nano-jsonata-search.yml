@@ -13,15 +13,13 @@ spec:
   messageBody:
     messageName: response
     value: |
-      $queryParameters('request') . [
-        {
-          "q": $lowercase(q),
-          "qLength": $length(q),
-          "limit": $max([$min([$number(limit), 50]), 1]),
-          "exact": $boolean(exact),
-          "page": $number(page),
-          "hasPage": $exists(page),
-          "pageSuppliedAs": page,
-          "queryParameters": $
-        }
-      ]
+      {
+        "q": $lowercase($queryParameter('request', 'q')),
+        "qLength": $length($queryParameter('request', 'q')),
+        "limit": $max([$min([$number($queryParameter('request', 'limit')), 50]), 1]),
+        "exact": $boolean($queryParameter('request', 'exact')),
+        "page": $number($queryParameter('request', 'page')),
+        "hasPage": $exists($queryParameter('request', 'page')),
+        "pageSuppliedAs": $queryParameter('request', 'page'),
+        "queryParameters": $queryParameters('request')
+      }
