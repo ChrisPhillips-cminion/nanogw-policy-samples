@@ -13,13 +13,12 @@ spec:
   messageBody:
     messageName: response
     value: |
-      {
-        "scheme": $substringBefore($header('request', 'Authorization'), ' '),
-        "isBearer": $contains($header('request', 'Authorization'), 'Bearer '),
-        "tokenLength": $length($substringAfter($header('request', 'Authorization'), 'Bearer ')),
-        "jwtHeaderSegment": $substringBefore(
-          $substringAfter($header('request', 'Authorization'), 'Bearer '), '.'),
-        "jwtPayloadSegment": $substringBefore(
-          $substringAfter($substringAfter($header('request', 'Authorization'), 'Bearer '), '.'),
-          '.')
-      }
+      $header('request', 'Authorization') . [
+        {
+          "scheme": $substringBefore($, ' '),
+          "isBearer": $contains($, 'Bearer '),
+          "tokenLength": $length($substringAfter($, 'Bearer ')),
+          "jwtHeaderSegment": $split($substringAfter($, 'Bearer '), '.')[0],
+          "jwtPayloadSegment": $split($substringAfter($, 'Bearer '), '.')[1]
+        }
+      ]

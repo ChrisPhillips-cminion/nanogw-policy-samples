@@ -28,6 +28,13 @@ info:
     | `POST /transform/header` | Transform a header with JSONata before the backend sees it |
     | `POST /validate/request` | Validate the request against the API's own OpenAPI schema |
 
+    ## Live captures
+
+    Each operation embeds a real response captured from the published API with
+    `python3 ../capture_examples.py`, together with the exact request that
+    produced it. Where the response is shaped by a policy, the capture is the
+    proof: `***` is the redaction, the absent key is the removal.
+
 servers:
   - url: /nano-shape
 tags:
@@ -105,6 +112,7 @@ paths:
 
         Request headers: `-H 'Authorization: Bearer secret-token' -H 'X-Tenant: acme'`
 
+        ![POST /redact/body - live example](../screenshots/nano-shape/01-redact-body.png)
       x-example-headers: {"Authorization": "Bearer secret-token", "X-Tenant": "acme"}
       requestBody:
         required: true
@@ -171,6 +179,7 @@ paths:
 
         Request headers: `-H 'Authorization: Bearer secret-token' -H 'X-Tenant: acme'`
 
+        ![POST /redact/headers - live example](../screenshots/nano-shape/02-redact-headers.png)
       parameters:
         - name: token
           in: query
@@ -262,6 +271,7 @@ paths:
         }
         ```
 
+        ![POST /remove/body - live example](../screenshots/nano-shape/03-remove-body.png)
       requestBody:
         required: true
         content:
@@ -333,6 +343,7 @@ paths:
 
         Request headers: `-H 'X-Tenant: acme' -H 'X-Request-Id: req-9f2c41'`
 
+        ![POST /transform/header - live example](../screenshots/nano-shape/04-transform-header.png)
       x-example-headers: {"X-Tenant": "acme", "X-Request-Id": "req-9f2c41"}
       requestBody:
         required: true
@@ -402,6 +413,7 @@ paths:
         }
         ```
 
+        ![POST /validate/request - live example](../screenshots/nano-shape/05-validate-request.png)
       requestBody:
         required: true
         content:

@@ -13,11 +13,13 @@ spec:
   messageBody:
     messageName: response
     value: |
-      {
-        "decoded": $base64decode($body('request').envelope),
-        "decodedLength": $length($base64decode($body('request').envelope)),
-        "reencoded": $base64encode($base64decode($body('request').envelope)),
-        "roundTrips": $base64encode($base64decode($body('request').envelope)) = $body('request').envelope,
-        "contentType": $bodyType('request'),
-        "prefix": $substring($base64decode($body('request').envelope), 0, 7)
-      }
+      $body('request') . [
+        {
+          "decoded": $base64decode(envelope),
+          "decodedLength": $length($base64decode(envelope)),
+          "reencoded": $base64encode($base64decode(envelope)),
+          "roundTrips": $base64encode($base64decode(envelope)) = envelope,
+          "contentType": $bodyType('request'),
+          "prefix": $substring($base64decode(envelope), 0, 7)
+        }
+      ]

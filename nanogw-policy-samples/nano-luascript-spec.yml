@@ -76,6 +76,12 @@ info:
     | `POST /action/run` | an `actions` map and context:run_action() |
     | `POST /errors/lua-error` | an uncaught Lua error, documented on purpose |
 
+    ## Live captures
+
+    Each operation embeds a real response captured from the published API with
+    `python3 ../capture_examples.py`, together with the exact request that
+    produced it.
+
 servers:
   - url: /nano-luascript
 tags:
@@ -209,6 +215,7 @@ paths:
 
         Request headers: `-H 'X-Correlation-Id: cid-42' -H 'X-Caller-Id: abc123'`
 
+        ![POST /audit/enrich - live example](../screenshots/nano-luascript/01-audit-enrich.png)
       x-example-headers: {"X-Correlation-Id": "cid-42", "X-Caller-Id": "abc123"}
       requestBody:
         required: true
@@ -373,6 +380,7 @@ paths:
         }
         ```
 
+        ![POST /text/normalise - live example](../screenshots/nano-luascript/02-text-normalise.png)
       requestBody:
         required: true
         content:
@@ -525,6 +533,7 @@ paths:
         }
         ```
 
+        ![POST /log/parse - live example](../screenshots/nano-luascript/03-log-parse.png)
       requestBody:
         required: true
         content:
@@ -676,6 +685,7 @@ paths:
         }
         ```
 
+        ![POST /token/freshness - live example](../screenshots/nano-luascript/04-token-freshness.png)
       requestBody:
         required: true
         content:
@@ -804,6 +814,7 @@ paths:
 
         Request headers: `-H 'X-Tag: Alpha,  beta '`
 
+        ![GET /headers/multi - live example](../screenshots/nano-luascript/05-headers-multi.png)
       x-example-headers: {"X-Tag": "Alpha,  beta "}
       responses:
         '200':
@@ -907,6 +918,7 @@ paths:
         resp.body:write(json.encode(payload, true))
         ```
 
+        ![GET /response/pretty - live example](../screenshots/nano-luascript/06-pretty-response.png)
       responses:
         '200':
           description: |
@@ -1033,6 +1045,7 @@ paths:
 
         Request headers: `-H 'X-Tenant: acme'`
 
+        ![POST /action/run - live example](../screenshots/nano-luascript/07-action-run.png)
       x-example-headers: {"X-Tenant": "acme"}
       requestBody:
         required: true
@@ -1122,6 +1135,7 @@ paths:
         }
         ```
 
+        ![POST /errors/lua-error - live example](../screenshots/nano-luascript/08-lua-error.png)
       x-expect-status: 500
       requestBody:
         required: true

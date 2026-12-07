@@ -85,6 +85,16 @@ info:
 
     Pass the `X-IBM-Client-Id` and `X-IBM-Client-Secret` headers of a
     subscribed application with every call.
+    ## Live example captures
+
+    Every operation below carries a **Live capture**: a screenshot taken
+    against the running gateway with Playwright (headless Chromium),
+    showing the exact curl command, the response status line, response
+    headers and the response body of a real call. Regenerate all of them
+    with `python3 ../capture_examples.py` from the project root; they are
+    stored under `../screenshots/` (one folder per API, plus
+    `security/` for the credential-negative examples - no, wrong and
+    empty client credentials, each correctly answered with HTTP 401).
 
   contact:
     name: Nano Gateway policy samples
@@ -121,6 +131,15 @@ paths:
         `otherwise` is not optional in practice: without it a request that matches no
         case runs no case at all, which is a 200 with whatever body the assembly had so
         far.
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /basic?case=alpha - first case matches](../screenshots/nano-switch/01-basic-alpha.png)
+
+        ![GET /basic?case=beta - second case](../screenshots/nano-switch/01-basic-beta.png)
+
+        ![GET /basic?case=gamma - third case](../screenshots/nano-switch/01-basic-gamma.png)
+
+        ![GET /basic with no case - otherwise branch](../screenshots/nano-switch/01-basic-otherwise.png)
 
       parameters:
         - name: case
@@ -179,6 +198,13 @@ paths:
           otherwise:
             - $ref: 'nanogw-policy-samples:nano-switch-set-no-match:1.0.0'
         ```
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /first-match?value=apple - first matching case wins](../screenshots/nano-switch/02-first-match-apple.png)
+
+        ![GET /first-match?value=banana - same case](../screenshots/nano-switch/02-first-match-banana.png)
+
+        ![GET /first-match?value=cherry - no case matches](../screenshots/nano-switch/02-first-match-cherry.png)
 
       parameters:
         - name: value
@@ -224,6 +250,13 @@ paths:
 
         Try `value=150` (case 1), `value=75` (case 2) and `value=10`
         (otherwise).
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /numeric?value=150 - numeric comparison case](../screenshots/nano-switch/03-numeric-150.png)
+
+        ![GET /numeric?value=75 - the between-50-and-100 case](../screenshots/nano-switch/03-numeric-75.png)
+
+        ![GET /numeric?value=10 - the otherwise case](../screenshots/nano-switch/03-numeric-10.png)
 
       parameters:
         - name: value
@@ -279,6 +312,15 @@ paths:
 
         `$contains`, `$length`, `$uppercase` and `and` are the whole vocabulary here -
         no ternary, no regex (`breakthrough/10`); the case *order* is the precedence.
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /strings?value=this is urgent - $contains case](../screenshots/nano-switch/04-strings-urgent.png)
+
+        ![GET /strings?value=<27 chars> - $length case](../screenshots/nano-switch/04-strings-long.png)
+
+        ![GET /strings?value=SCREAMING - $uppercase case](../screenshots/nano-switch/04-strings-upper.png)
+
+        ![GET /strings?value=hello - otherwise](../screenshots/nano-switch/04-strings-default.png)
 
       parameters:
         - name: value
@@ -326,6 +368,13 @@ paths:
 
         Header names are lower case in `$header` whatever the caller sent; `$exists` is
         the only way to tell "absent" from "present but empty".
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /headers with x-priority: high - header condition](../screenshots/nano-switch/05-headers-high.png)
+
+        ![GET /headers with x-priority: low - $exists case](../screenshots/nano-switch/05-headers-low.png)
+
+        ![GET /headers with no x-priority - otherwise](../screenshots/nano-switch/05-headers-none.png)
 
       parameters:
         - name: x-priority
@@ -361,6 +410,13 @@ paths:
 
         Try `/resource/gold`, `/resource/silver` and any other id for the
         `otherwise` branch.
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /resource/gold - $pathParameter condition](../screenshots/nano-switch/06-resource-gold.png)
+
+        ![GET /resource/silver - second $pathParameter case](../screenshots/nano-switch/06-resource-silver.png)
+
+        ![GET /resource/bronze - otherwise](../screenshots/nano-switch/06-resource-bronze.png)
 
       parameters:
         - name: id
@@ -403,6 +459,15 @@ paths:
 
         Try `primary=inner&secondary=x`, `primary=inner&secondary=y`,
         `primary=outer` and `primary=zzz`.
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /nested?primary=inner&secondary=x - nested switch](../screenshots/nano-switch/07-nested-inner-x.png)
+
+        ![GET /nested?primary=inner&secondary=y - inner switch, second case](../screenshots/nano-switch/07-nested-inner-y.png)
+
+        ![GET /nested?primary=outer - outer case, inner switch never runs](../screenshots/nano-switch/07-nested-outer.png)
+
+        ![GET /nested?primary=zzz - neither](../screenshots/nano-switch/07-nested-neither.png)
 
       parameters:
         - name: primary

@@ -25,6 +25,12 @@ info:
     (`Plan.spec.extensions.webm-gateway.spec.withRateLimit`), so it belongs to
     the product rather than to an operation.
 
+    ## Live captures
+
+    Each operation embeds a real response captured from the published API with
+    `python3 ../capture_examples.py`, together with the exact request that
+    produced it.
+
 servers:
   - url: /nano-traffic
 tags:
@@ -100,6 +106,7 @@ paths:
 
         Request headers: `-H 'Origin: https://app.example.test' -H 'Access-Control-Request-Method: GET' -H 'Access-Control-Request-Headers: X-Request-Id'`
 
+        ![OPTIONS /cors/allowed - live example](../screenshots/nano-traffic/01-cors-allowed.png)
       x-example-headers: {"Origin": "https://app.example.test", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "X-Request-Id"}
       responses:
         '200':
@@ -152,6 +159,7 @@ paths:
 
         Request headers: `-H 'Origin: https://evil.example.test' -H 'Access-Control-Request-Method: GET'`
 
+        ![OPTIONS /cors/denied - live example](../screenshots/nano-traffic/02-cors-denied.png)
       x-example-headers: {"Origin": "https://evil.example.test", "Access-Control-Request-Method": "GET"}
       responses:
         '200':
@@ -246,6 +254,7 @@ paths:
         * `nano-traffic-count-limit.yml`
         * `nano-traffic-set-limit-response.yml`
 
+        ![GET /limit/count - live example](../screenshots/nano-traffic/03-count-limit.png)
       parameters:
         - name: client
           in: query
@@ -327,6 +336,7 @@ paths:
 
         Request headers: `-H 'X-Version: v1'`
 
+        ![GET /cache/read - live example](../screenshots/nano-traffic/04-cache-read.png)
       parameters:
         - name: key
           in: query
@@ -421,9 +431,12 @@ paths:
         * `nano-traffic-sqli.yml`
         * `nano-traffic-set-sqli-response.yml`
 
+        ![GET /security/sqli - live example](../screenshots/nano-traffic/05-sqli-allowed.png)
+
         The same operation with an injection payload in `name` - a second
         capture, because a 400 has no JSON body to show in the first one:
 
+        ![GET /security/sqli - blocked payload](../screenshots/nano-traffic/06-sqli-blocked.png)
       parameters:
         - name: name
           in: query

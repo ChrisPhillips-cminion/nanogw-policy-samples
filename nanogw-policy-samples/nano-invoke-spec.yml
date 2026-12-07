@@ -72,6 +72,16 @@ info:
 
     Pass the `X-IBM-Client-Id` and `X-IBM-Client-Secret` headers of a
     subscribed application with every call.
+    ## Live example captures
+
+    Every operation below carries a **Live capture**: a screenshot taken
+    against the running gateway with Playwright (headless Chromium),
+    showing the exact curl command, the response status line, response
+    headers and the response body of a real call. Regenerate all of them
+    with `python3 ../capture_examples.py` from the project root; they are
+    stored under `../screenshots/` (one folder per API, plus
+    `security/` for the credential-negative examples - no, wrong and
+    empty client credentials, each correctly answered with HTTP 401).
 
   contact:
     name: Nano Gateway policy samples
@@ -113,6 +123,9 @@ paths:
         * The response below is produced **by the backend**, not by this API -
           the gateway simply forwards it. It is the JSON list of identity
           providers configured on the cluster.
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /basic - 200, backend JSON passed through](../screenshots/nano-invoke/01-basic.png)
 
       responses:
         '200':
@@ -162,6 +175,23 @@ paths:
         the result: `GET` returns `200` with the identity-provider list, all
         other verbs return the backend's `405 Not Allowed` response,
         forwarded unchanged by the invoke policy.
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /verb?verb=GET - 200](../screenshots/nano-invoke/02-verb-get.png)
+
+        ![GET /verb?verb=POST - backend 405 forwarded](../screenshots/nano-invoke/02-verb-post.png)
+
+        ![GET /verb?verb=PUT - 405](../screenshots/nano-invoke/02-verb-put.png)
+
+        ![GET /verb?verb=DELETE - 405](../screenshots/nano-invoke/02-verb-delete.png)
+
+        ![GET /verb?verb=PATCH - 405](../screenshots/nano-invoke/02-verb-patch.png)
+
+        ![GET /verb?verb=HEAD - 405, empty body](../screenshots/nano-invoke/02-verb-head.png)
+
+        ![GET /verb?verb=OPTIONS - 405](../screenshots/nano-invoke/02-verb-options.png)
+
+        ![GET /verb with no verb - the default GET](../screenshots/nano-invoke/03-verb-default.png)
 
       parameters:
         - name: verb
@@ -251,6 +281,13 @@ paths:
         All three branches invoke the same backend endpoint, so the response
         body is identical for every `urlType` - the operation demonstrates
         that each URL evaluation mode resolves to the same target.
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /url-type?urlType=plain - 200](../screenshots/nano-invoke/04-url-type-plain.png)
+
+        ![GET /url-type?urlType=jsonata - 200](../screenshots/nano-invoke/04-url-type-jsonata.png)
+
+        ![GET /url-type?urlType=variables - 200](../screenshots/nano-invoke/04-url-type-variables.png)
 
       parameters:
         - name: urlType
@@ -330,6 +367,13 @@ paths:
 
         `version` describes the hop the gateway *initiates*; it has no effect on
         the protocol the caller used to reach the gateway.
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /http-version?version=HTTP/1.1 - 200](../screenshots/nano-invoke/05-http-version-http1-1.png)
+
+        ![GET /http-version?version=HTTP/1.0 - 200](../screenshots/nano-invoke/05-http-version-http1-0.png)
+
+        ![GET /http-version?version=HTTP/2 - 200 (protocol fallback)](../screenshots/nano-invoke/05-http-version-http2.png)
 
       parameters:
         - name: version
@@ -404,6 +448,9 @@ paths:
         readable and copied it out. If the `set` policy were removed, the
         response body would be empty - demonstrating that `output`
         really does isolate the backend response from the caller.
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /output-message - 200, body copied out of the intermediate message](../screenshots/nano-invoke/06-output-message.png)
 
       responses:
         '200':
@@ -454,6 +501,9 @@ paths:
         error-generated body (canonical message instead of the backend
         payload) and the fact that no assembly policies after the invoke
         run - exactly the semantics an error-handling flow needs.
+        **Live capture** (regenerated with `python3 ../capture_examples.py`):
+
+        ![GET /status-exception - 405 canonical error, not the backend payload](../screenshots/nano-invoke/07-status-exception.png)
 
       responses:
         '405':

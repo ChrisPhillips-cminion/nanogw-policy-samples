@@ -54,6 +54,12 @@ info:
     that is the step that matters - a wrong `RateLimit` shape fails the whole API
     at deploy time, not just the operation.
 
+    ## Live captures
+
+    Each operation embeds a real response captured from the published API with
+    `python3 ../capture_examples.py`, together with the exact request that
+    produced it. The `429`/`500` captures are real refusals: the capture script
+    spends the allowance on the same `?run=` key first.
 servers:
   - url: /nano-ratelimit
 tags:
@@ -120,6 +126,7 @@ paths:
         * `nano-ratelimit-consume.yml`
         * `nano-ratelimit-invoke-consume.yml`
 
+        ![GET /rate/consume - live example](../screenshots/nano-ratelimit/01-consume.png)
       parameters:
         - name: run
           in: query
@@ -185,6 +192,7 @@ paths:
 
         Request headers: `-H 'X-Tenant: acme'`
 
+        ![GET /rate/keyed - live example](../screenshots/nano-ratelimit/02-keyed.png)
       parameters:
         - name: run
           in: query
@@ -246,6 +254,7 @@ paths:
 
         Request headers: `-H 'X-Weight: 7'`
 
+        ![GET /rate/weighted - live example](../screenshots/nano-ratelimit/03-weighted.png)
       parameters:
         - name: run
           in: query
@@ -305,6 +314,7 @@ paths:
         * `nano-ratelimit-refundable.yml`
         * `nano-ratelimit-invoke-refundable.yml`
 
+        ![GET /rate/refundable - live example](../screenshots/nano-ratelimit/04-refund-consume.png)
       parameters:
         - name: run
           in: query
@@ -376,6 +386,7 @@ paths:
         * `nano-ratelimit-refund.yml`
         * `nano-ratelimit-invoke-refund.yml`
 
+        ![GET /rate/refund - live example](../screenshots/nano-ratelimit/05-refund-replenish.png)
       parameters:
         - name: run
           in: query
@@ -430,6 +441,7 @@ paths:
         * `nano-ratelimit-continue.yml`
         * `nano-ratelimit-invoke-continueAction.yml`
 
+        ![GET /rate/continue - live example](../screenshots/nano-ratelimit/06-continue.png)
       parameters:
         - name: run
           in: query
@@ -490,12 +502,21 @@ paths:
           definition, `alias` at a `rateLimitMap` entry in the plan, so several
           APIs share one budget. Both are configuration of the gateway/plan, and
           both are what you want once more than one API is involved.
+        
+        ## Live captures
+        
+        Each operation embeds a real response captured from the published API with
+        `python3 ../capture_examples.py`. The limits are real: the screenshots of
+        the `429`/`500` operations were taken after the capture script had spent
+        the allowance on the same key, so what you see is the gateway refusing a
+        call.
 
         Policies in the assembled order:
 
         * `nano-ratelimit-return500.yml`
         * `nano-ratelimit-invoke-return500.yml`
 
+        ![GET /rate/return500 - live example](../screenshots/nano-ratelimit/07-return500.png)
       parameters:
         - name: run
           in: query

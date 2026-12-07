@@ -37,6 +37,13 @@ info:
     one, which is putting both in the path without deciding which one owns the
     retry budget.
 
+    ## Live captures
+
+    Each operation embeds a real response captured from the published API with
+    `python3 ../capture_examples.py`, together with the exact request that
+    produced it. The stateful ones (`/circuit/breaker`, `/retry/*`) replay their
+    preceding calls first, so the capture shows the state the prose describes
+    rather than a cold-start response.
 servers:
   - url: /nano-resilience
 tags:
@@ -88,8 +95,8 @@ paths:
         cycle starts again - the docs are explicit that endpoint health does not
         influence the choice. Four calls in a row therefore look like `echo-1`,
         `echo-2`, `echo-1`, `echo-2`, which is what the test matrix asserts (and
-        why the operation is worth *four* calls rather than one: a single call
-        cannot tell a load balancer from an invoke).
+        why the operation is worth *four* calls rather than one screenshot: a
+        single call cannot tell a load balancer from an invoke).
         
         Two things the pool does that `Invoke` does not:
         
@@ -112,6 +119,7 @@ paths:
 
         * `nano-resilience-lb-round-robin.yml`
 
+        ![GET /lb/round-robin - live example](../screenshots/nano-resilience/01-lb-round-robin.png)
       responses:
         '200':
           description: |
@@ -154,8 +162,10 @@ paths:
         Which makes it untestable as a single call, and worth saying plainly:
         the *only* assertions available are (a) every response comes from a
         member of the pool, and (b) over enough calls the heavy endpoint wins.
-        A single response is one random draw and is not evidence of anything
-        on its own; the matrix makes 20 calls and counts. With 9:1,
+        The captured example is one random draw - the screenshot asks again
+        until the draw lands on the heavy endpoint, because a page that shows
+        `echo-2` would be a picture of the 10% case - and it is not evidence of
+        anything on its own; the matrix makes 20 calls and counts. With 9:1,
         seeing `echo-2` more than `echo-1` is a ~1-in-10^10 event, so the
         assertion is stable without being a coin flip.
         
@@ -170,6 +180,7 @@ paths:
 
         * `nano-resilience-lb-weighted.yml`
 
+        ![GET /lb/weighted - live example](../screenshots/nano-resilience/02-lb-weighted.png)
       responses:
         '200':
           description: |
@@ -242,6 +253,7 @@ paths:
 
         * `nano-resilience-circuit-breaker.yml`
 
+        ![GET /circuit/breaker - live example](../screenshots/nano-resilience/03-circuit-breaker.png)
       x-expect-status: 503
       responses:
         '503':
@@ -308,6 +320,7 @@ paths:
 
         * `nano-resilience-retry-flaky.yml`
 
+        ![GET /retry/flaky - live example](../screenshots/nano-resilience/04-retry-flaky.png)
       parameters:
         - name: key
           in: query
@@ -371,6 +384,7 @@ paths:
 
         * `nano-resilience-retry-exhausted.yml`
 
+        ![GET /retry/exhausted - live example](../screenshots/nano-resilience/05-retry-exhausted.png)
       x-expect-status: 500
       responses:
         '500':

@@ -61,6 +61,12 @@ info:
     | `GET /fallback/or` | try policies in order and keep the first success |
     | `GET /security/block` | reject an attack signature before any other policy runs |
 
+    ## Live captures
+
+    Each operation embeds a real response captured from the published API with
+    `python3 ../capture_examples.py`, together with the exact request that
+    produced it.
+
 servers:
   - url: /nano-flow
 tags:
@@ -105,6 +111,7 @@ paths:
 
         Request headers: `-H 'X-Mode: strict'`
 
+        ![GET /guard/if - live example](../screenshots/nano-flow/01-if.png)
       x-example-headers: {"X-Mode": "strict"}
       responses:
         '200':
@@ -163,6 +170,7 @@ paths:
         }
         ```
 
+        ![POST /error/custom - live example](../screenshots/nano-flow/02-throw.png)
       requestBody:
         required: true
         content:
@@ -227,6 +235,7 @@ paths:
 
         Query string: `?skip=true`
 
+        ![GET /flow/early-return - live example](../screenshots/nano-flow/03-return.png)
       parameters:
         - {"name": "skip", "in": "query", "example": "true", "required": false, "schema": {"type": "string"}}
       responses:
@@ -277,6 +286,7 @@ paths:
         * `nano-flow-try-recover.yml`
         * `nano-flow-set-finally-report.yml`
 
+        ![GET /recover/try - live example](../screenshots/nano-flow/04-try.png)
       responses:
         '200':
           description: |
@@ -316,6 +326,7 @@ paths:
 
         * `nano-flow-or-fallback.yml`
 
+        ![GET /fallback/or - live example](../screenshots/nano-flow/05-or.png)
       responses:
         '200':
           description: |
@@ -378,6 +389,7 @@ paths:
 
         Request headers: `-H 'X-Attack: 1'`
 
+        ![GET /security/block - live example](../screenshots/nano-flow/06-block.png)
       x-example-headers: {"X-Attack": "1"}
       x-expect-status: 403
       responses:

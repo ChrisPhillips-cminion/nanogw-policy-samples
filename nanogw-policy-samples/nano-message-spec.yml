@@ -41,6 +41,12 @@ info:
     | `POST /set/literal` | the value is text unless valueType says otherwise |
     | `POST /handlebars/render` | build a non-JSON response from the parsed request |
 
+    ## Live captures
+
+    Each operation embeds a real response captured from the published API with
+    `python3 ../capture_examples.py`, together with the exact request that
+    produced it.
+
 servers:
   - url: /nano-message
 tags:
@@ -109,6 +115,7 @@ paths:
         }
         ```
 
+        ![POST /parse/json - live example](../screenshots/nano-message/01-parse-json.png)
       requestBody:
         required: true
         content:
@@ -171,6 +178,7 @@ paths:
 
         Request headers: `-H 'Content-Type: application/json'`
 
+        ![POST /parse/detect - live example](../screenshots/nano-message/02-parse-detect.png)
       x-example-headers: {"Content-Type": "application/json"}
       requestBody:
         required: true
@@ -242,6 +250,7 @@ paths:
 
         Request headers: `-H 'Content-Type: application/octet-stream'`
 
+        ![POST /parse/binary - live example](../screenshots/nano-message/03-parse-binary.png)
       x-example-headers: {"Content-Type": "application/octet-stream"}
       requestBody:
         required: true
@@ -332,6 +341,7 @@ paths:
         }
         ```
 
+        ![POST /set/method - live example](../screenshots/nano-message/04-set-method.png)
       requestBody:
         required: true
         content:
@@ -383,6 +393,7 @@ paths:
         }
         ```
 
+        ![POST /set/literal - live example](../screenshots/nano-message/05-set-literal.png)
       requestBody:
         required: true
         content:
@@ -461,6 +472,7 @@ paths:
         }
         ```
 
+        ![POST /handlebars/render - live example](../screenshots/nano-message/06-handlebars.png)
       requestBody:
         required: true
         content:

@@ -142,6 +142,12 @@ info:
     | `POST /errors/policy` | raise a policy error with $error when a guard fails |
     | `POST /errors/no-match` | a bare path that selects nothing raises JsonataNoMatchError |
 
+    ## Live captures
+
+    Each operation below embeds a real response captured from the published
+    API with `python3 ../capture_examples.py`, including the request headers
+    and body that produced it.
+
 servers:
   - url: /nano-jsonata
 tags:
@@ -255,6 +261,7 @@ paths:
         }
         ```
 
+        ![POST /correlation - live example](../screenshots/nano-jsonata/01-correlation.png)
       x-example-headers: {"X-Correlation-Id": "caller-supplied-42"}
       requestBody:
         required: true
@@ -321,6 +328,7 @@ paths:
               }
         ```
 
+        ![GET /identity - live example](../screenshots/nano-jsonata/02-identity.png)
       x-needs-auth: true
       responses:
         '200':
@@ -389,6 +397,7 @@ paths:
         }
         ```
 
+        ![POST /auth/bearer - live example](../screenshots/nano-jsonata/03-bearer.png)
       x-example-headers: {"Authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZGEifQ.sig"}
       requestBody:
         required: true
@@ -468,6 +477,7 @@ paths:
         }
         ```
 
+        ![POST /facade/order - live example](../screenshots/nano-jsonata/04-facade.png)
       requestBody:
         required: true
         content:
@@ -546,6 +556,7 @@ paths:
         }
         ```
 
+        ![POST /rule/pricing - live example](../screenshots/nano-jsonata/05-pricing.png)
       requestBody:
         required: true
         content:
@@ -612,6 +623,7 @@ paths:
 
         Query string: `?q=Ada Lovelace&limit=500&exact=true`
 
+        ![GET /search - live example](../screenshots/nano-jsonata/06-search.png)
       parameters:
         - {"name": "q", "in": "query", "required": false, "schema": {"type": "string"}, "example": "Ada Lovelace"}
         - {"name": "limit", "in": "query", "required": false, "schema": {"type": "string"}, "example": "500"}
@@ -664,6 +676,7 @@ paths:
               }
         ```
 
+        ![GET /tenant/{tenant}/config - live example](../screenshots/nano-jsonata/07-tenant.png)
       parameters:
         - {"name": "tenant", "in": "path", "required": true, "schema": {"type": "string"}, "example": "acme-eu"}
       responses:
@@ -727,6 +740,7 @@ paths:
         }
         ```
 
+        ![POST /payload/decode - live example](../screenshots/nano-jsonata/08-decode.png)
       requestBody:
         required: true
         content:
@@ -820,6 +834,7 @@ paths:
         }
         ```
 
+        ![POST /state/pass - live example](../screenshots/nano-jsonata/09-state.png)
       requestBody:
         required: true
         content:
@@ -913,6 +928,7 @@ paths:
         }
         ```
 
+        ![POST /errors/policy - live example](../screenshots/nano-jsonata/10-policy-error.png)
       x-expect-status: 500
       requestBody:
         required: true
@@ -974,6 +990,7 @@ paths:
         }
         ```
 
+        ![POST /errors/no-match - live example](../screenshots/nano-jsonata/11-no-match.png)
       x-expect-status: 500
       requestBody:
         required: true

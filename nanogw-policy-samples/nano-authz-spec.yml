@@ -64,6 +64,12 @@ info:
     that cannot be demonstrated on a shared lab cluster without leaking a
     fixture into the platform's namespace.
 
+    ## Live captures
+
+    Each operation embeds a real response captured from the published API with
+    `python3 ../capture_examples.py`, together with the exact request that
+    produced it. The response body is the echo backend's view of the request, so
+    the `headers` object in each capture is the evidence for the prose above.
 servers:
   - url: /nano-authz
 tags:
@@ -124,6 +130,7 @@ paths:
         * `nano-authz-set-basic-static.yml`
         * `nano-authz-invoke-basicStatic.yml`
 
+        ![GET /basic/static - live example](../screenshots/nano-authz/01-basic-static.png)
       responses:
         '200':
           description: |
@@ -176,6 +183,7 @@ paths:
 
         Request headers: `-H 'X-Api-Key: team-42'`
 
+        ![GET /basic/mint - live example](../screenshots/nano-authz/02-basic-mint.png)
       x-example-headers: {"X-Api-Key": "team-42"}
       responses:
         '200':
@@ -227,6 +235,7 @@ paths:
 
         Request headers: `-H 'Authorization: Basic Y2FsbGVyOnBhc3M='`
 
+        ![GET /basic/pass-through - live example](../screenshots/nano-authz/03-basic-pass-through.png)
       x-example-headers: {"Authorization": "Basic Y2FsbGVyOnBhc3M="}
       responses:
         '200':
@@ -273,6 +282,7 @@ paths:
 
         Request headers: `-H 'Authorization: Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhbGljZSIsInNjb3BlIjoicmVhZCJ9.'`
 
+        ![GET /bearer/jwt - live example](../screenshots/nano-authz/04-jwt-pass-through.png)
       x-example-headers: {"Authorization": "Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhbGljZSIsInNjb3BlIjoicmVhZCJ9."}
       responses:
         '200':
@@ -311,6 +321,7 @@ paths:
 
         Request headers: `-H 'Authorization: Bearer opaque-token-123'`
 
+        ![GET /bearer/oauth - live example](../screenshots/nano-authz/05-oauth-pass-through.png)
       x-example-headers: {"Authorization": "Bearer opaque-token-123"}
       responses:
         '200':
@@ -353,6 +364,7 @@ paths:
 
         Request headers: `-H 'Authorization: Basic Y2FsbGVyOnBhc3M='`
 
+        ![GET /strip - live example](../screenshots/nano-authz/06-strip.png)
       x-example-headers: {"Authorization": "Basic Y2FsbGVyOnBhc3M="}
       responses:
         '200':
