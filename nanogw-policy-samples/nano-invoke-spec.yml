@@ -16,7 +16,7 @@ info:
     | `GET /verb?verb=...` | The `verb` dropdown - all seven supported HTTP verbs, routed with a `switch` policy |
     | `GET /url-type?urlType=...` | The `urlType` dropdown - `plain`, `variables` (with a `set` policy defining the variable), and `jsonata` |
     | `GET /http-version?version=...` | The `version` dropdown - `HTTP/1.0`, `HTTP/1.1`, `HTTP/2` |
-    | `GET /output-message` | `output` (the project CR spelling of `outputMessage`) - the backend response is captured into an intermediate message (`healthCheckResult`), parsed, and copied to the caller by a `set` policy with `valueType: jsonata` using the JSONata `$body()` function |
+    | `GET /output-message` | `output` (the project CR spelling of `outputMessage`) - the backend response is captured into an intermediate message (`healthCheckResult`) and a `parse` policy on that message writes the parsed document into `response` |
     | `GET /status-exception` | `statusException` - a backend `405` is converted into a thrown assembly error (canonical `Method Not Allowed`) instead of being passed through |
 
     ## Backend used
@@ -413,7 +413,7 @@ paths:
         **intermediate** message instead, so further policies can inspect or
         transform it before anything reaches the caller.
 
-        This operation runs four policies:
+        This operation runs two policies:
 
         1. an invoke policy with `output: healthCheckResult` - the backend
            response is stored in the intermediate message
@@ -421,43 +421,24 @@ paths:
            directly. (`output:` is the Studio project CR spelling of the
            option that the policy documentation calls `outputMessage`.)
         2. a `parse` policy with `documentType: json` and
-           `input: healthCheckResult` - the invoke leaves the backend body
-           in the gateway's raw "Loaded" state, and the JSONata `$body()`
-           function cannot read it until the message has been parsed.
-           Parsing happens **in place** on the intermediate message.
-        3. a `set` policy that copies the parsed body into the response:
-
-           ```yaml
-           kind: Set
-           spec:
-             valueType: jsonata
-             messageBody:
-               messageName: response
-               value: "$string($body('healthCheckResult'))"
-           ```
-
-           Two subtleties are demonstrated here: `valueType: jsonata` is
-           required because set values are plain literals by default, and
-           `$string(...)` is required because the body value must be a
-           string.
-        4. a second `set` policy that sets the response `Content-Type`
-           header to `application/json`.
+           `input: healthCheckResult` - the backend body is parsed as JSON
+           and the parsed output is written straight into the `response`
+           message, so no `set` policy is needed afterwards.
 
         The caller therefore receives the same body as `/basic`, but only
-        because policies 2 and 3 explicitly made the intermediate message
-        readable and copied it out. If the `set` policy were removed, the
-        response body would be empty - demonstrating that `output`
-        really does isolate the backend response from the caller.
+        because policy 2 ran: `output` isolates the backend response from
+        the caller, and `parse` on that named message is what puts the
+        parsed document into `response`.
         **Live capture** (regenerated with `python3 ../capture_examples.py`):
 
-        ![GET /output-message - 200, body copied out of the intermediate message](../screenshots/nano-invoke/06-output-message.png)
+        ![GET /output-message - 200, body parsed out of the intermediate message](../screenshots/nano-invoke/06-output-message.png)
 
       responses:
         '200':
           description: |
             The identity-provider list, parsed out of the intermediate
-            `healthCheckResult` message and copied into the response by the
-            `set` policy.
+            `healthCheckResult` message and written into the response by the
+            `parse` policy.
           content:
             application/json:
               schema:

@@ -41,8 +41,6 @@ spec:
       execute:
         - $ref: nanogw-policy-samples:nano-invoke-intermediate:1.0.0
         - $ref: nanogw-policy-samples:nano-invoke-parse-result:1.0.0
-        - $ref: nanogw-policy-samples:nano-invoke-copy-result:1.0.0
-        - $ref: nanogw-policy-samples:nano-invoke-copy-result-content-type:1.0.0
     - conditions:
         - verbPath:
             path: /status-exception
